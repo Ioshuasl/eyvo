@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "outline": {
+      "type": "http",
+      "url": "https://outline.ioshuavps.com.br/mcp"
+    },
+    "doop": {
+      "type": "http",
+      "url": "https://doop.ioshuavps.com.br/mcp"
+    }
+  }
+}

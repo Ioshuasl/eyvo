@@ -1,0 +1,22 @@
+#!/bin/sh
+# Segunda barreira: pega commits feitos com --no-verify, em outro clone ou antes dos hooks.
+. "$(dirname "$0")/check-trace.sh"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+  case "$remote_sha" in
+    *[!0]*) range="$remote_sha..$local_sha" ;;
+    *) range="$local_sha --not --remotes=$1" ;;
+  esac
+  commits=$(git rev-list $range) || { echo "push bloqueado: faça git fetch antes; não foi possível inspecionar os commits." >&2; exit 1; }
+  for c in $commits; do
+    if git log -1 --format='%an <%ae>%n%cn <%ce>%n%B' "$c" | has_trace; then
+      echo "push bloqueado: rastro de Claude/Anthropic no commit $c." >&2
+      exit 1
+    fi
+  done
+  if { echo "$remote_ref"; [ "$(git cat-file -t "$local_sha")" = tag ] && git cat-file -p "$local_sha"; } | has_trace; then
+    echo "push bloqueado: rastro de Claude/Anthropic no nome da branch/tag ou na anotação." >&2
+    exit 1
+  fi
+done
+exit 0

@@ -1,0 +1,6 @@
+#!/bin/sh
+. "$(dirname "$0")/check-trace.sh"
+if { cat "$1"; git var GIT_AUTHOR_IDENT; git var GIT_COMMITTER_IDENT; git symbolic-ref -q --short HEAD; } | has_trace; then
+  echo "commit bloqueado: rastro de Claude/Anthropic na mensagem, autor, committer ou branch." >&2
+  exit 1
+fi
