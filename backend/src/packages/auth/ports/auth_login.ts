@@ -8,7 +8,11 @@ import type { TokenPair } from "../types/token_pair.js";
 export interface LoginWork {
   lockUserStatus(userId: string): Promise<UserStatus | null>;
   lockCredential(userId: string): Promise<Credential | null>;
-  createSession(userId: string, createdAt: Date, expiresAt: Date): Promise<Session>;
+  createSession(
+    userId: string,
+    createdAt: Date,
+    expiresAt: Date,
+  ): Promise<Session>;
   readonly createRefresh: CreateRefresh;
   readonly recordSecurityEvent: RecordSecurityEvent;
 }

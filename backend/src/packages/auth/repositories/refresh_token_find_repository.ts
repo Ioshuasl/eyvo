@@ -1,4 +1,7 @@
-import { databaseOperation, type DatabaseSession } from "../../../infra/database/database.js";
+import {
+  databaseOperation,
+  type DatabaseSession,
+} from "../../../infra/database/database.js";
 import type { RefreshToken } from "../models/refresh_token.js";
 
 export class RefreshTokenFindRepository {

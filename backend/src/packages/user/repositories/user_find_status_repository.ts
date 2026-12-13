@@ -1,4 +1,7 @@
-import { databaseOperation, type DatabaseSession } from "../../../infra/database/database.js";
+import {
+  databaseOperation,
+  type DatabaseSession,
+} from "../../../infra/database/database.js";
 import type { UserStatus } from "../user_public.js";
 
 export class UserFindStatusRepository {

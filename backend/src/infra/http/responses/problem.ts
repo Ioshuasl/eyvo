@@ -7,12 +7,15 @@ export function problem(
   title: string,
   errors?: readonly FieldError[],
 ) {
-  res.status(status).type("application/problem+json").json({
-    type: "about:blank",
-    title,
-    status,
-    code,
-    requestId: res.locals.requestId,
-    ...(errors && { errors }),
-  });
+  res
+    .status(status)
+    .type("application/problem+json")
+    .json({
+      type: "about:blank",
+      title,
+      status,
+      code,
+      requestId: res.locals.requestId,
+      ...(errors && { errors }),
+    });
 }

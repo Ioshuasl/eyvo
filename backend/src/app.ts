@@ -33,7 +33,11 @@ function parserProblem(error: unknown): HttpProblem | undefined {
       return new HttpProblem(413, "PAYLOAD_TOO_LARGE", "Payload Too Large");
     case "charset.unsupported":
     case "encoding.unsupported":
-      return new HttpProblem(415, "UNSUPPORTED_MEDIA_TYPE", "Unsupported Media Type");
+      return new HttpProblem(
+        415,
+        "UNSUPPORTED_MEDIA_TYPE",
+        "Unsupported Media Type",
+      );
   }
 }
 
@@ -81,7 +85,12 @@ export function createApp(
     app.use("/docs", swagger.serve, swagger.setup(document));
   }
   app.use((_, res) => problem(res, 404, "NOT_FOUND", "Not Found"));
-  const handleError: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
+  const handleError: ErrorRequestHandler = (
+    error: unknown,
+    _req,
+    res,
+    _next,
+  ) => {
     if (res.headersSent) {
       res.destroy();
       return;

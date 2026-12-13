@@ -1,8 +1,5 @@
 export type SecurityEventType =
-  | "session.created"
-  | "session.logout"
-  | "session.revoked"
-  | "refresh.reused";
+  "session.created" | "session.logout" | "session.revoked" | "refresh.reused";
 
 export interface SecurityEvent {
   readonly eventType: SecurityEventType;

@@ -27,24 +27,36 @@ export async function composeIdentity(
     db.client,
     createUserIdentity(db.client),
     {
-      registration: (work) => db.transaction((tx) => work({
-        ...createUserRegistration(tx),
-        createCredential: createCredentialWriter(tx),
-      })),
-      login: (work) => db.transaction((tx) => work({
-        ...createLoginPorts(tx),
-        lockUserStatus: createUserStatusLock(tx),
-        recordSecurityEvent: createAuditModule(tx),
-      })),
-      refresh: (work) => db.transaction((tx) => work({
-        ...createRefreshPorts(tx),
-        lockUserStatus: createUserStatusLock(tx),
-        recordSecurityEvent: createAuditModule(tx),
-      })),
-      revoke: (work) => db.transaction((tx) => work({
-        ...createRevokePorts(tx),
-        recordSecurityEvent: createAuditModule(tx),
-      })),
+      registration: (work) =>
+        db.transaction((tx) =>
+          work({
+            ...createUserRegistration(tx),
+            createCredential: createCredentialWriter(tx),
+          }),
+        ),
+      login: (work) =>
+        db.transaction((tx) =>
+          work({
+            ...createLoginPorts(tx),
+            lockUserStatus: createUserStatusLock(tx),
+            recordSecurityEvent: createAuditModule(tx),
+          }),
+        ),
+      refresh: (work) =>
+        db.transaction((tx) =>
+          work({
+            ...createRefreshPorts(tx),
+            lockUserStatus: createUserStatusLock(tx),
+            recordSecurityEvent: createAuditModule(tx),
+          }),
+        ),
+      revoke: (work) =>
+        db.transaction((tx) =>
+          work({
+            ...createRevokePorts(tx),
+            recordSecurityEvent: createAuditModule(tx),
+          }),
+        ),
     },
     config,
     clock,

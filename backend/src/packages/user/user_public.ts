@@ -15,6 +15,8 @@ export interface UserRegistration {
 }
 
 export interface UserIdentity {
-  findByEmail(email: string): Promise<{ id: string; status: UserStatus } | null>;
+  findByEmail(
+    email: string,
+  ): Promise<{ id: string; status: UserStatus } | null>;
   status(userId: string): Promise<UserStatus | null>;
 }

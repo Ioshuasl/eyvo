@@ -1,6 +1,9 @@
 import type { Session } from "../models/session.js";
 import type { AccessTokens } from "../ports/access_tokens.js";
-import type { CreateRefresh, RefreshSecrets } from "../ports/refresh_secrets.js";
+import type {
+  CreateRefresh,
+  RefreshSecrets,
+} from "../ports/refresh_secrets.js";
 import type { TokenPair } from "../types/token_pair.js";
 
 export class SessionIssueService {
@@ -9,7 +12,11 @@ export class SessionIssueService {
     private readonly refresh: RefreshSecrets,
   ) {}
 
-  async execute(session: Session, now: Date, createRefresh: CreateRefresh): Promise<TokenPair> {
+  async execute(
+    session: Session,
+    now: Date,
+    createRefresh: CreateRefresh,
+  ): Promise<TokenPair> {
     const refresh = this.refresh.issue();
     await createRefresh(session.id, refresh.digest, now, session.expiresAt);
     const access = await this.access.issue(

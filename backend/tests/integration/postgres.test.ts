@@ -45,12 +45,26 @@ test("T01/T20 PostgreSQL: health and authorization fail closed and recover on th
     const db = createDatabase(url.href);
     try {
       const mount = await composeIdentity(db, ephemeralKeys().env);
-      const api = request(createApp(db.probe, pino({ enabled: false }), false, { mount, document: apiDocument }));
+      const api = request(
+        createApp(db.probe, pino({ enabled: false }), false, {
+          mount,
+          document: apiDocument,
+        }),
+      );
       const ready = () => api.get("/api/v1/health/ready");
-      const credentials = { email: "outage@example.invalid", password: "fixture password with spaces" };
+      const credentials = {
+        email: "outage@example.invalid",
+        password: "fixture password with spaces",
+      };
       await api.post("/api/v1/auth/register").send(credentials).expect(200);
-      const login = await api.post("/api/v1/auth/login").send(credentials).expect(200);
-      const profile = () => api.get("/api/v1/users/me").set("Authorization", `Bearer ${login.body.data.accessToken}`);
+      const login = await api
+        .post("/api/v1/auth/login")
+        .send(credentials)
+        .expect(200);
+      const profile = () =>
+        api
+          .get("/api/v1/users/me")
+          .set("Authorization", `Bearer ${login.body.data.accessToken}`);
       await ready().expect(200);
       await profile().expect(200);
       online = false;

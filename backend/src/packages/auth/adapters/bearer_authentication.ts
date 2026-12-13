@@ -2,7 +2,9 @@ import type { RequestHandler } from "express";
 import { unauthenticated } from "../../../infra/http/middlewares/authenticated_request.js";
 import type { AccessAuthentication } from "../auth_public.js";
 
-export function bearerAuthentication(service: AccessAuthentication): RequestHandler {
+export function bearerAuthentication(
+  service: AccessAuthentication,
+): RequestHandler {
   return async (req, res, next) => {
     const authorization = req.get("Authorization");
     if (!authorization) throw unauthenticated(false);

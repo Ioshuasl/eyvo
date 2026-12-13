@@ -12,8 +12,10 @@ const configuration = z.object({
 });
 
 function requireRsa(key: KeyObject): void {
-  if (key.asymmetricKeyType !== "rsa" ||
-      (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) {
+  if (
+    key.asymmetricKeyType !== "rsa" ||
+    (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048
+  ) {
     throw new Error("Invalid RSA key");
   }
 }
@@ -43,9 +45,9 @@ export function readAccessTokenKeys(input: NodeJS.ProcessEnv): AccessTokenKeys {
       type: "pkcs8",
     });
     requireRsa(privateKey);
-    const keySet = z.record(keyId, encodedKey).parse(
-      JSON.parse(config.EYVO_AUTH_PUBLIC_KEYS),
-    );
+    const keySet = z
+      .record(keyId, encodedKey)
+      .parse(JSON.parse(config.EYVO_AUTH_PUBLIC_KEYS));
     const publicKeys = new Map<string, KeyObject>();
     for (const [id, encoded] of Object.entries(keySet)) {
       const key = createPublicKey({
@@ -68,6 +70,8 @@ export function readAccessTokenKeys(input: NodeJS.ProcessEnv): AccessTokenKeys {
       publicKeys,
     };
   } catch {
-    throw new Error("Invalid configuration: EYVO_AUTH_PRIVATE_KEY, EYVO_AUTH_PUBLIC_KEYS or EYVO_AUTH_ACTIVE_KID");
+    throw new Error(
+      "Invalid configuration: EYVO_AUTH_PRIVATE_KEY, EYVO_AUTH_PUBLIC_KEYS or EYVO_AUTH_ACTIVE_KID",
+    );
   }
 }

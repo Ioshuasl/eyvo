@@ -19,7 +19,10 @@ export async function start(env: NodeJS.ProcessEnv) {
     server = createApp(db.probe, logger, local, {
       mount,
       document: apiDocument,
-    }).listen(config.PORT, config.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
+    }).listen(
+      config.PORT,
+      config.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1",
+    );
     await once(server, "listening");
   } catch (error) {
     await db.close();

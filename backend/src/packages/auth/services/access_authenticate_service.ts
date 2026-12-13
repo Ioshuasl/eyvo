@@ -7,7 +7,9 @@ import type { AccessTokens } from "../ports/access_tokens.js";
 export class AccessAuthenticateService {
   constructor(
     private readonly tokens: AccessTokens,
-    private readonly findSession: (subject: AuthenticatedSubject) => Promise<Session | null>,
+    private readonly findSession: (
+      subject: AuthenticatedSubject,
+    ) => Promise<Session | null>,
     private readonly users: Pick<UserIdentity, "status">,
     private readonly clock: Clock,
   ) {}
@@ -15,7 +17,7 @@ export class AccessAuthenticateService {
   async execute(token: string): Promise<AuthenticatedSubject | null> {
     const subject = await this.tokens.verify(token, this.clock());
     if (!subject) return null;
-    if (await this.users.status(subject.userId) !== "active") return null;
+    if ((await this.users.status(subject.userId)) !== "active") return null;
     const session = await this.findSession(subject);
     if (!session || !sessionIsActive(session, this.clock())) return null;
     return subject;

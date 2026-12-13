@@ -1,10 +1,18 @@
-import { databaseOperation, type DatabaseSession } from "../../../infra/database/database.js";
+import {
+  databaseOperation,
+  type DatabaseSession,
+} from "../../../infra/database/database.js";
 import type { ListedSession, SessionPosition } from "../ports/session_page.js";
 
 export class SessionIndexRepository {
   constructor(private readonly db: Pick<DatabaseSession, "session">) {}
 
-  execute(userId: string, now: Date, take: number, after: SessionPosition | null): Promise<ListedSession[]> {
+  execute(
+    userId: string,
+    now: Date,
+    take: number,
+    after: SessionPosition | null,
+  ): Promise<ListedSession[]> {
     return databaseOperation(() =>
       this.db.session.findMany({
         where: {

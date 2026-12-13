@@ -19,7 +19,13 @@ export class SessionRevokeService {
       const session = await ports.lockOwnedSession(subject);
       if (!session) return false;
       if (!session.revokedAt) {
-        await this.end.execute(ports, session, eventType, requestId, this.clock());
+        await this.end.execute(
+          ports,
+          session,
+          eventType,
+          requestId,
+          this.clock(),
+        );
       }
       return true;
     });

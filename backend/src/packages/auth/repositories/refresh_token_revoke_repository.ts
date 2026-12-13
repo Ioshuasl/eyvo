@@ -4,7 +4,10 @@ import type { AuthenticatedSubject } from "../../../shared/types/authenticated_s
 export class RefreshTokenRevokeRepository {
   constructor(private readonly db: Pick<DatabaseSession, "$executeRaw">) {}
 
-  async execute({ userId, sessionId }: AuthenticatedSubject, now: Date): Promise<void> {
+  async execute(
+    { userId, sessionId }: AuthenticatedSubject,
+    now: Date,
+  ): Promise<void> {
     await this.db.$executeRaw`
       UPDATE refresh_tokens AS token
       SET revoked_at = GREATEST(${now}::timestamptz, token.created_at)

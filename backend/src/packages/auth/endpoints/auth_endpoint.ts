@@ -1,5 +1,10 @@
 import { Router, type RequestHandler } from "express";
-import { forbidBody, forbidQuery, identityJson, validate } from "../../../infra/http/middlewares/identity_input.js";
+import {
+  forbidBody,
+  forbidQuery,
+  identityJson,
+  validate,
+} from "../../../infra/http/middlewares/identity_input.js";
 import { HttpProblem } from "../../../infra/http/responses/http_problem.js";
 import type { AuthRateLimit } from "../adapters/auth_rate_limit.js";
 import type { AuthController } from "../controllers/auth_controller.js";
@@ -24,23 +29,47 @@ export function authEndpoint(
   rateLimit: AuthRateLimit,
 ): Router {
   const router = Router();
-  const limitIp = (operation: "register" | "login" | "refresh"): RequestHandler =>
+  const limitIp =
+    (operation: "register" | "login" | "refresh"): RequestHandler =>
     (req, _res, next) => {
-      enforceLimit(rateLimit.consumeIp(operation, req.socket.remoteAddress ?? "unknown"));
+      enforceLimit(
+        rateLimit.consumeIp(operation, req.socket.remoteAddress ?? "unknown"),
+      );
       next();
     };
 
-  router.post("/register", limitIp("register"), forbidQuery, ...identityJson, (req, res) => {
-    return controller.register(res, validate(authRegisterSchema, req.body));
-  });
-  router.post("/login", limitIp("login"), forbidQuery, ...identityJson, (req, res) => {
-    const input = validate(authAuthenticateSchema, req.body);
-    enforceLimit(rateLimit.consumeAccount(input.email));
-    return controller.authenticate(res, input);
-  });
-  router.post("/refresh", limitIp("refresh"), forbidQuery, ...identityJson, (req, res) => {
-    return controller.refresh(res, validate(authRefreshSchema, req.body).refreshToken);
-  });
+  router.post(
+    "/register",
+    limitIp("register"),
+    forbidQuery,
+    ...identityJson,
+    (req, res) => {
+      return controller.register(res, validate(authRegisterSchema, req.body));
+    },
+  );
+  router.post(
+    "/login",
+    limitIp("login"),
+    forbidQuery,
+    ...identityJson,
+    (req, res) => {
+      const input = validate(authAuthenticateSchema, req.body);
+      enforceLimit(rateLimit.consumeAccount(input.email));
+      return controller.authenticate(res, input);
+    },
+  );
+  router.post(
+    "/refresh",
+    limitIp("refresh"),
+    forbidQuery,
+    ...identityJson,
+    (req, res) => {
+      return controller.refresh(
+        res,
+        validate(authRefreshSchema, req.body).refreshToken,
+      );
+    },
+  );
   router.post("/logout", authenticate, forbidBody, (req, res) => {
     validate(authLogoutSchema, req.query);
     return controller.logout(res);
@@ -48,8 +77,17 @@ export function authEndpoint(
   router.get("/sessions", authenticate, forbidBody, (req, res) => {
     return controller.index(res, validate(sessionIndexSchema, req.query));
   });
-  router.delete("/sessions/:sessionId", authenticate, forbidBody, forbidQuery, (req, res) => {
-    return controller.revoke(res, validate(sessionRevokeSchema, req.params).sessionId);
-  });
+  router.delete(
+    "/sessions/:sessionId",
+    authenticate,
+    forbidBody,
+    forbidQuery,
+    (req, res) => {
+      return controller.revoke(
+        res,
+        validate(sessionRevokeSchema, req.params).sessionId,
+      );
+    },
+  );
   return router;
 }

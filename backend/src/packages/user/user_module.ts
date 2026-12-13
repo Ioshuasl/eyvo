@@ -29,12 +29,20 @@ export function createUserRegistration(db: DatabaseSession): UserRegistration {
   return { createUser: (email) => repository.execute(normalizeEmail(email)) };
 }
 
-export function createUserStatusLock(db: DatabaseSession): (id: string) => Promise<UserStatus | null> {
+export function createUserStatusLock(
+  db: DatabaseSession,
+): (id: string) => Promise<UserStatus | null> {
   const repository = new UserLockStatusRepository(db);
   return (id) => repository.execute(id);
 }
 
-export function createUserModule(db: DatabaseSession, authenticate: RequestHandler): Router {
+export function createUserModule(
+  db: DatabaseSession,
+  authenticate: RequestHandler,
+): Router {
   const repository = new UserShowRepository(db);
-  return userEndpoint(new UserController(new UserShowService((id) => repository.execute(id))), authenticate);
+  return userEndpoint(
+    new UserController(new UserShowService((id) => repository.execute(id))),
+    authenticate,
+  );
 }

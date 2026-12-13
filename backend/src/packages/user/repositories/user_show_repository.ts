@@ -1,4 +1,7 @@
-import { databaseOperation, type DatabaseSession } from "../../../infra/database/database.js";
+import {
+  databaseOperation,
+  type DatabaseSession,
+} from "../../../infra/database/database.js";
 import type { UserProfileRecord } from "../services/user_show_service.js";
 
 export class UserShowRepository {
@@ -8,7 +11,12 @@ export class UserShowRepository {
     return databaseOperation(() =>
       this.db.user.findFirst({
         where: { id, status: "active" },
-        select: { id: true, emailNormalized: true, status: true, createdAt: true },
+        select: {
+          id: true,
+          emailNormalized: true,
+          status: true,
+          createdAt: true,
+        },
       }),
     );
   }

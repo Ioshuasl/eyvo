@@ -11,7 +11,9 @@ export class SessionEndService {
     now: Date,
   ): Promise<void> {
     const subject = { userId: session.userId, sessionId: session.id };
-    const revokedAt = new Date(Math.max(now.getTime(), session.createdAt.getTime()));
+    const revokedAt = new Date(
+      Math.max(now.getTime(), session.createdAt.getTime()),
+    );
     await ports.revokeSession(subject, revokedAt);
     await ports.revokeRefreshTokens(subject, revokedAt);
     await ports.recordSecurityEvent({

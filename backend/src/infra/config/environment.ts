@@ -1,7 +1,9 @@
 import { z } from "zod";
 const environment = z
   .object({
-    NODE_ENV: z.enum(["development", "test", "production"]).default("production"),
+    NODE_ENV: z
+      .enum(["development", "test", "production"])
+      .default("production"),
     PORT: z.coerce.number().int().min(0).max(65535).default(3000),
     DATABASE_URL: z
       .url({ protocol: /^postgres(ql)?$/ })

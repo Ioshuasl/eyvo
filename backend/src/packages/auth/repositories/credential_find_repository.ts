@@ -1,4 +1,7 @@
-import { databaseOperation, type DatabaseSession } from "../../../infra/database/database.js";
+import {
+  databaseOperation,
+  type DatabaseSession,
+} from "../../../infra/database/database.js";
 import type { Credential } from "../models/credential.js";
 
 export class CredentialFindRepository {

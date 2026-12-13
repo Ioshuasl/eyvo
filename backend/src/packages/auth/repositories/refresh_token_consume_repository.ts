@@ -8,6 +8,7 @@ export class RefreshTokenConsumeRepository {
       where: { id, usedAt: null, revokedAt: null, expiresAt: { gt: usedAt } },
       data: { usedAt },
     });
-    if (count !== 1) throw new Error("Refresh token consumption lost its session lock");
+    if (count !== 1)
+      throw new Error("Refresh token consumption lost its session lock");
   }
 }

@@ -73,7 +73,9 @@ test("timeout after two seconds", async () => {
   expect(performance.now() - before).toBeGreaterThanOrEqual(1950);
 });
 test("valid local OpenAPI and UI", async () => {
-  const api = request(createApp(ok, quiet, true, { mount: () => {}, document: apiDocument }));
+  const api = request(
+    createApp(ok, quiet, true, { mount: () => {}, document: apiDocument }),
+  );
   const doc = (await api.get("/openapi.json").expect(200)).body;
   await SwaggerParser.validate(doc);
   expect(Object.keys(doc.paths).sort()).toEqual([

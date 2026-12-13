@@ -46,8 +46,14 @@ test("graph rejects shared leaks, private type reexports, cycles and concrete ad
     const valid = run();
     expect(valid.status, valid.stderr + valid.stdout).toBe(0);
     put("src/packages/user/user_module.ts", "export type Id = string");
-    put("src/packages/auth/auth_public.ts", 'export type {Id} from "../user/user_public"');
-    put("src/packages/user/user_public.ts", 'export type Id = string; import "../auth/auth_public"');
+    put(
+      "src/packages/auth/auth_public.ts",
+      'export type {Id} from "../user/user_public"',
+    );
+    put(
+      "src/packages/user/user_public.ts",
+      'export type Id = string; import "../auth/auth_public"',
+    );
     put(
       "src/packages/auth/services/auth_show_service.ts",
       'export type {Id} from "@src/packages/user/user_module"; export {db} from "@src/infra/db"',
@@ -56,7 +62,13 @@ test("graph rejects shared leaks, private type reexports, cycles and concrete ad
     put("src/shared/b.ts", 'import "./a"');
     const invalid = run();
     expect(invalid.status).not.toBe(0);
-    for (const name of ["private-user", "shared", "ports", "cycles", "user-independent-of-auth"])
+    for (const name of [
+      "private-user",
+      "shared",
+      "ports",
+      "cycles",
+      "user-independent-of-auth",
+    ])
       expect(invalid.stdout + invalid.stderr).toContain(name);
   } finally {
     rmSync(cwd, { recursive: true, force: true });

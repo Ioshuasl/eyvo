@@ -14,9 +14,16 @@ import { AuthController } from "./controllers/auth_controller.js";
 import { authEndpoint } from "./endpoints/auth_endpoint.js";
 import type { AuthLogin, LoginWork } from "./ports/auth_login.js";
 import type { AuthRefresh, RefreshWork } from "./ports/auth_refresh.js";
-import type { AuthRegistration, RegistrationWork } from "./ports/auth_registration.js";
+import type {
+  AuthRegistration,
+  RegistrationWork,
+} from "./ports/auth_registration.js";
 import type { CreateRefresh } from "./ports/refresh_secrets.js";
-import type { RevokeTransaction, RevokeWork, SessionRevocation } from "./ports/session_revocation.js";
+import type {
+  RevokeTransaction,
+  RevokeWork,
+  SessionRevocation,
+} from "./ports/session_revocation.js";
 import { CredentialCreateRepository } from "./repositories/credential_create_repository.js";
 import { CredentialFindRepository } from "./repositories/credential_find_repository.js";
 import { CredentialLockRepository } from "./repositories/credential_lock_repository.js";
@@ -69,15 +76,30 @@ export async function createAuthModule(
   const end = new SessionEndService();
   const revoke = new SessionRevokeService(transactions.revoke, end, clock);
   const authenticate = bearerAuthentication(
-    new AccessAuthenticateService(tokens, (subject) => sessions.execute(subject), users, clock),
+    new AccessAuthenticateService(
+      tokens,
+      (subject) => sessions.execute(subject),
+      users,
+      clock,
+    ),
   );
   const controller = new AuthController({
     register: new AuthRegisterService(transactions.registration, passwords),
     authenticate: new AuthAuthenticateService(
-      users, (id) => credentials.execute(id), transactions.login, passwords, issue, clock,
+      users,
+      (id) => credentials.execute(id),
+      transactions.login,
+      passwords,
+      issue,
+      clock,
     ),
     refresh: new AuthRefreshService(
-      (digest) => refreshTokens.execute(digest), transactions.refresh, opaqueRefreshSecrets, issue, end, clock,
+      (digest) => refreshTokens.execute(digest),
+      transactions.refresh,
+      opaqueRefreshSecrets,
+      issue,
+      end,
+      clock,
     ),
     logout: new AuthLogoutService(revoke),
     revoke,
@@ -89,18 +111,25 @@ export async function createAuthModule(
   });
   return {
     authenticate,
-    router: authEndpoint(controller, authenticate, new AuthRateLimit(config.limits, randomBytes(32), clock)),
+    router: authEndpoint(
+      controller,
+      authenticate,
+      new AuthRateLimit(config.limits, randomBytes(32), clock),
+    ),
   };
 }
 
-export function createCredentialWriter(db: DatabaseSession): RegistrationWork["createCredential"] {
+export function createCredentialWriter(
+  db: DatabaseSession,
+): RegistrationWork["createCredential"] {
   const repository = new CredentialCreateRepository(db);
   return (userId, passwordHash) => repository.execute(userId, passwordHash);
 }
 
 function createRefreshWriter(db: DatabaseSession): CreateRefresh {
   const repository = new RefreshTokenCreateRepository(db);
-  return (id, digest, now, expiry) => repository.execute(id, digest, now, expiry);
+  return (id, digest, now, expiry) =>
+    repository.execute(id, digest, now, expiry);
 }
 
 export function createLoginPorts(
@@ -141,10 +170,13 @@ export function createRefreshPorts(
   };
 }
 
-export function createRevokePorts(db: DatabaseSession): Omit<RevokeWork, "recordSecurityEvent"> {
+export function createRevokePorts(
+  db: DatabaseSession,
+): Omit<RevokeWork, "recordSecurityEvent"> {
   const repository = new SessionLockRepository(db);
   return {
-    lockOwnedSession: ({ sessionId, userId }) => repository.execute(sessionId, userId),
+    lockOwnedSession: ({ sessionId, userId }) =>
+      repository.execute(sessionId, userId),
     ...createRevocationWriters(db),
   };
 }
