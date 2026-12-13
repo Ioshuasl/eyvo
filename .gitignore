@@ -9,3 +9,4 @@ coverage/
 CLAUDE.local.md
 .DS_Store
 Thumbs.db
+/backend/generated/

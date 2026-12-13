@@ -1,0 +1,11 @@
+allowBuilds:
+  "@scarf/scarf": false
+  "@prisma/engines": false
+  prisma: false
+  esbuild: true
+  protobufjs: false
+  cpu-features: false
+  ssh2: false
+
+overrides:
+  effect: 3.22.1

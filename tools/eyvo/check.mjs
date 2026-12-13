@@ -48,6 +48,8 @@ for(const f of files){
     if(!spec.startsWith('.'))continue
     const to=path.posix.join(path.posix.dirname(f),spec).replace(/\.[jt]s$/,'')
     const [target,other,dest]=to.split('/')
+    // Prisma gera o cliente fora de src. Só o adaptador de banco consome essa entrada.
+    if(area==='infra' && p==='database' && to==='../generated/prisma/client')continue
     if(target==='..')report('fora de src')
     if(area==='shared'&&target!=='shared')report('shared deve ser independente')
     if(area==='infra'&&!['shared','infra'].includes(target))report('infra depende apenas de shared e infra')
