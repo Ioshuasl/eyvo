@@ -1,4 +1,4 @@
-name: Backend F0
+name: Backend
 on: [push, pull_request]
 permissions:
   contents: read
@@ -21,6 +21,7 @@ jobs:
           node-version: 24
       - run: npm install --global pnpm@11.25.0
       - run: pnpm install --frozen-lockfile
+      - run: pnpm exec prisma validate
       - run: pnpm generate
       - run: pnpm typecheck
       - run: pnpm lint
@@ -31,4 +32,5 @@ jobs:
       - run: pnpm test
       - run: pnpm test:integration
       - run: pnpm build
+      - run: pnpm test:smoke
       - run: pnpm audit --audit-level high

@@ -24,6 +24,7 @@ module.exports = {
         "^src/infra/|^src/packages/[^/]+/(adapters|repositories|controllers|endpoints)/|_module\\.ts$|" +
         tech,
     }),
+    rule("user-independent-of-auth", "^src/packages/user/", { path: "^src/packages/auth/" }),
     ...contexts.map((c) =>
       rule("private-" + c, "^src/(?!bootstrap/|packages/" + c + "/)", {
         path: "^src/packages/" + c + "/(?!" + c + "_public\\.ts$)",

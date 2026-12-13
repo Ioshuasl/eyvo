@@ -10,7 +10,9 @@
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "argon2": "0.44.0",
     "express": "^5.3.0",
+    "jose": "6.1.3",
     "pg": "8.23.1",
     "pino": "^10.4.0",
     "swagger-ui-express": "5.0.1",
@@ -37,12 +39,13 @@
   "scripts": {
     "generate": "prisma generate",
     "build": "tsc -p tsconfig.build.json",
-    "start": "node --env-file-if-exists=.env dist/src/server.js",
+    "start": "node --env-file-if-exists=.env --env-file-if-exists=.env.auth.local dist/src/server.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests prisma.config.ts",
     "format": "prettier --check .",
     "check:deps": "depcruise --config .dependency-cruiser.cjs src",
-    "test": "vitest run tests/health.test.ts tests/architecture.test.ts",
-    "test:integration": "vitest run tests/postgres.test.ts"
+    "test": "vitest run --config vitest.config.ts",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:smoke": "node tests/compiled_smoke.mjs"
   }
 }

@@ -3,6 +3,7 @@ allowBuilds:
   "@prisma/engines": false
   prisma: false
   esbuild: true
+  argon2: true
   protobufjs: false
   cpu-features: false
   ssh2: false

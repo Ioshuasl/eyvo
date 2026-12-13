@@ -5,6 +5,8 @@ import SwaggerParser from "@apidevtools/swagger-parser";
 import { createApp } from "../src/app.js";
 import { readEnvironment } from "../src/infra/config/environment.js";
 import { start } from "../src/server.js";
+import { apiDocument } from "../src/bootstrap/openapi.js";
+import { ephemeralKeys } from "./fixtures/ephemeral_keys.mjs";
 const quiet = pino({ enabled: false });
 const ok = async () => {};
 const path = "/api/v1/health/";
@@ -71,20 +73,28 @@ test("timeout after two seconds", async () => {
   expect(performance.now() - before).toBeGreaterThanOrEqual(1950);
 });
 test("valid local OpenAPI and UI", async () => {
-  const api = request(createApp(ok, quiet, true));
+  const api = request(createApp(ok, quiet, true, { mount: () => {}, document: apiDocument }));
   const doc = (await api.get("/openapi.json").expect(200)).body;
   await SwaggerParser.validate(doc);
   expect(Object.keys(doc.paths).sort()).toEqual([
+    "/api/v1/auth/login",
+    "/api/v1/auth/logout",
+    "/api/v1/auth/refresh",
+    "/api/v1/auth/register",
+    "/api/v1/auth/sessions",
+    "/api/v1/auth/sessions/{sessionId}",
     path + "live",
     path + "ready",
+    "/api/v1/users/me",
   ]);
   await api.get("/docs/").expect(200);
 });
 test("shutdown is idempotent", async () => {
   const app = await start({
+    ...ephemeralKeys().env,
     NODE_ENV: "test",
     DATABASE_URL: "postgresql://localhost/test",
-    PORT: "39517",
+    PORT: "0",
   });
   await Promise.all([app.shutdown(), app.shutdown()]);
   expect(app.server.listening).toBe(false);

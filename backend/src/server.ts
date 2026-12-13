@@ -1,7 +1,10 @@
 import { once } from "node:events";
+import type { Server } from "node:http";
 import { pathToFileURL } from "node:url";
 import { pino } from "pino";
 import { createApp } from "./app.js";
+import { composeIdentity } from "./bootstrap/identity.js";
+import { apiDocument } from "./bootstrap/openapi.js";
 import { readEnvironment } from "./infra/config/environment.js";
 import { createDatabase } from "./infra/database/database.js";
 
@@ -10,11 +13,13 @@ export async function start(env: NodeJS.ProcessEnv) {
   const db = createDatabase(config.DATABASE_URL);
   const logger = pino({ base: null });
   const local = config.NODE_ENV === "development";
-  const server = createApp(db.probe, logger, local).listen(
-    config.PORT,
-    local ? "127.0.0.1" : "0.0.0.0",
-  );
+  let server: Server;
   try {
+    const mount = await composeIdentity(db, env);
+    server = createApp(db.probe, logger, local, {
+      mount,
+      document: apiDocument,
+    }).listen(config.PORT, config.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
     await once(server, "listening");
   } catch (error) {
     await db.close();
