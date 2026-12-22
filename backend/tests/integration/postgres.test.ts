@@ -6,7 +6,7 @@ import request from "supertest";
 import { pino } from "pino";
 import { createDatabase } from "../../src/infra/database/database.js";
 import { createApp } from "../../src/app.js";
-import { composeIdentity } from "../../src/bootstrap/identity.js";
+import { composeApi } from "../../src/bootstrap/api.js";
 import { apiDocument } from "../../src/bootstrap/openapi.js";
 import { ephemeralKeys } from "../fixtures/ephemeral_keys.mjs";
 import { prismaMigration } from "../fixtures/migrate.js";
@@ -44,7 +44,7 @@ test("T01/T20 PostgreSQL: health and authorization fail closed and recover on th
     url.port = String(address.port);
     const db = createDatabase(url.href);
     try {
-      const mount = await composeIdentity(db, ephemeralKeys().env);
+      const mount = await composeApi(db, ephemeralKeys().env);
       const api = request(
         createApp(db.probe, pino({ enabled: false }), false, {
           mount,

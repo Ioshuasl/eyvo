@@ -1,4 +1,4 @@
-import type { Express } from "express";
+import type { Express, RequestHandler } from "express";
 import type { createDatabase } from "../infra/database/database.js";
 import { createAuditModule } from "../packages/audit/audit_module.js";
 import {
@@ -21,7 +21,10 @@ export async function composeIdentity(
   db: ReturnType<typeof createDatabase>,
   env: NodeJS.ProcessEnv,
   clock: Clock = () => new Date(),
-): Promise<(app: Express) => void> {
+): Promise<{
+  mount: (app: Express) => void;
+  authenticate: RequestHandler;
+}> {
   const config = readAuthConfiguration(env);
   const auth = await createAuthModule(
     db.client,
@@ -62,8 +65,11 @@ export async function composeIdentity(
     clock,
   );
   const users = createUserModule(db.client, auth.authenticate);
-  return (app) => {
-    app.use("/api/v1/auth", auth.router);
-    app.use("/api/v1/users", users);
+  return {
+    authenticate: auth.authenticate,
+    mount: (app) => {
+      app.use("/api/v1/auth", auth.router);
+      app.use("/api/v1/users", users);
+    },
   };
 }

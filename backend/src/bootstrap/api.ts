@@ -1,0 +1,18 @@
+import type { Express } from "express";
+import type { createDatabase } from "../infra/database/database.js";
+import type { Clock } from "../shared/types/clock.js";
+import { composeGlucose } from "./glucose.js";
+import { composeIdentity } from "./identity.js";
+
+export async function composeApi(
+  db: ReturnType<typeof createDatabase>,
+  env: NodeJS.ProcessEnv,
+  clock: Clock = () => new Date(),
+): Promise<(app: Express) => void> {
+  const identity = await composeIdentity(db, env, clock);
+  const glucose = composeGlucose(db, identity.authenticate, clock);
+  return (app) => {
+    identity.mount(app);
+    app.use("/api/v1/glucose", glucose);
+  };
+}

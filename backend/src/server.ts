@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import { pathToFileURL } from "node:url";
 import { pino } from "pino";
 import { createApp } from "./app.js";
-import { composeIdentity } from "./bootstrap/identity.js";
+import { composeApi } from "./bootstrap/api.js";
 import { apiDocument } from "./bootstrap/openapi.js";
 import { readEnvironment } from "./infra/config/environment.js";
 import { createDatabase } from "./infra/database/database.js";
@@ -15,7 +15,7 @@ export async function start(env: NodeJS.ProcessEnv) {
   const local = config.NODE_ENV === "development";
   let server: Server;
   try {
-    const mount = await composeIdentity(db, env);
+    const mount = await composeApi(db, env);
     server = createApp(db.probe, logger, local, {
       mount,
       document: apiDocument,

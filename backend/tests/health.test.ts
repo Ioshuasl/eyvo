@@ -85,6 +85,7 @@ test("valid local OpenAPI and UI", async () => {
     "/api/v1/auth/register",
     "/api/v1/auth/sessions",
     "/api/v1/auth/sessions/{sessionId}",
+    "/api/v1/glucose/readings",
     path + "live",
     path + "ready",
     "/api/v1/users/me",

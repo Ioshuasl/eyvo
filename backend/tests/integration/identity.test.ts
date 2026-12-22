@@ -9,7 +9,7 @@ import { pino } from "pino";
 import argon2 from "argon2";
 import { decodeJwt, SignJWT } from "jose";
 import { createApp } from "../../src/app.js";
-import { composeIdentity } from "../../src/bootstrap/identity.js";
+import { composeApi } from "../../src/bootstrap/api.js";
 import { apiDocument } from "../../src/bootstrap/openapi.js";
 import { createDatabase } from "../../src/infra/database/database.js";
 import { ephemeralKeys } from "../fixtures/ephemeral_keys.mjs";
@@ -43,7 +43,7 @@ async function client(
   database: ReturnType<typeof createDatabase>,
   config = env,
 ) {
-  const mount = await composeIdentity(database, config, () => new Date(time));
+  const mount = await composeApi(database, config, () => new Date(time));
   return request(
     createApp(
       database.probe,
@@ -166,8 +166,11 @@ test("T02 migration replays without pending changes and enforces identity constr
   expect(migrationReplay).toMatch(/no pending migrations/i);
   expect(
     await db.client
-      .$queryRaw`SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL`,
-  ).toEqual([{ migration_name: "20261213000100_identity" }]);
+      .$queryRaw`SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL ORDER BY migration_name`,
+  ).toEqual([
+    { migration_name: "20261213000100_identity" },
+    { migration_name: "20261222000100_glucose" },
+  ]);
   const person = await account();
   const now = new Date(time);
   const later = new Date(time + 1000);

@@ -1,10 +1,11 @@
 import { openapi } from "../infra/health/openapi.js";
 import { authPaths } from "../packages/auth/adapters/auth_openapi.js";
+import { glucosePaths } from "../packages/glucose/adapters/glucose_openapi.js";
 import { userPaths } from "../packages/user/adapters/user_openapi.js";
 
 export const apiDocument = {
   ...openapi,
-  paths: { ...openapi.paths, ...authPaths, ...userPaths },
+  paths: { ...openapi.paths, ...authPaths, ...userPaths, ...glucosePaths },
   components: {
     securitySchemes: {
       bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },

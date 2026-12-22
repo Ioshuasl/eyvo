@@ -33,6 +33,20 @@ O acesso dura até 10 minutos e exige consulta da sessão a cada requisição. O
 
 A listagem usa `limit` (25 por padrão, máximo 100) e `meta.pagination.nextCursor`. O cursor vale 15 minutos, vincula titular e limite e perde validade ao reiniciar o processo. Os limites locais são: cadastro 10 por IP por 15 min; login 30 por IP e 10 por e-mail normalizado por 15 min; refresh 60 por IP por minuto. As variáveis `EYVO_AUTH_*_LIMIT` ajustam os tetos. A aplicação considera o endereço do socket, não cabeçalhos encaminhados. Para múltiplas réplicas, mova o limite para armazenamento compartilhado e configure a confiança no proxy de forma explícita.
 
+## Glicemia manual
+
+`POST /api/v1/glucose/readings` registra uma medição do usuário autenticado e responde 201. Envie o cabeçalho `Idempotency-Key` (8 a 128 caracteres entre letras, números, `.`, `_`, `:` e `-`) e o corpo:
+
+- `externalId`: UUID gerado pelo cliente para a medição.
+- `measuredAt`: instante UTC terminado em `Z`, com até milissegundos, a partir de 1900.
+- `value`: decimal positivo em texto, com até 8 dígitos inteiros e 4 casas. A resposta remove zeros sem significado; não há arredondamento nem conversão.
+- `unit`: `mg/dL` ou `mmol/L`.
+- `notes`: opcional, até 500 caracteres.
+
+Gere uma chave e um `externalId` por medição e repita os dois ao reenviar. Por 24 horas, a mesma chave com o mesmo conteúdo devolve o registro original; com outro conteúdo, responde 409 `IDEMPOTENCY_KEY_REUSED`. O `externalId` é permanente por titular: outro conteúdo responde 409 `EXTERNAL_ID_CONFLICT`. Não há faixa clínica nem restrição a horário futuro.
+
+`GET /api/v1/glucose/readings` lista o histórico próprio por `measuredAt` e `id` decrescentes. Aceita `limit` (25, máximo 100), `from` e `to` (intervalo UTC `[from, to)`) e `cursor`. Repita os mesmos `limit`, `from` e `to` ao seguir `meta.pagination.nextCursor`. O cursor vale 15 minutos e perde validade ao reiniciar o processo.
+
 ## Verificação
 
 ```sh

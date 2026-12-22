@@ -24,6 +24,13 @@ model User {
   credential      Credential?
   sessions        Session[]
 
+  glucoseSources         GlucoseSource[]
+  glucoseStream          GlucoseStream?
+  glucoseReadings        GlucoseReading[]         @relation("glucose_reading_owner")
+  glucoseReadingsActed   GlucoseReading[]         @relation("glucose_reading_actor")
+  glucoseKeys            GlucoseIdempotencyKey[]  @relation("glucose_key_owner")
+  glucoseKeysActed       GlucoseIdempotencyKey[]  @relation("glucose_key_actor")
+
   @@map("users")
 }
 
@@ -76,4 +83,72 @@ model SecurityEvent {
 
   @@index([sessionId, createdAt])
   @@map("security_events")
+}
+
+model GlucoseSource {
+  id        String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId   String           @map("owner_id") @db.Uuid
+  kind      String           @db.VarChar(16)
+  sourceKey String           @map("source_key") @db.VarChar(128)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  owner     User             @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  readings  GlucoseReading[]
+
+  @@unique([ownerId, kind, sourceKey])
+  @@unique([ownerId, id])
+  @@map("glucose_sources")
+}
+
+model GlucoseStream {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId   String   @unique @map("owner_id") @db.Uuid
+  revision  BigInt   @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("glucose_streams")
+}
+
+model GlucoseReading {
+  id         String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId    String                  @map("owner_id") @db.Uuid
+  sourceId   String                  @map("source_id") @db.Uuid
+  externalId String                  @map("external_id") @db.VarChar(128)
+  measuredAt DateTime                @map("measured_at") @db.Timestamptz(3)
+  receivedAt DateTime                @map("received_at") @db.Timestamptz(3)
+  value      Decimal                 @db.Decimal(12, 4)
+  unit       String                  @db.VarChar(8)
+  trend      String?                 @db.VarChar(32)
+  notes      String?                 @db.VarChar(500)
+  actorId    String?                 @map("actor_id") @db.Uuid
+  revision   BigInt
+  createdAt  DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  owner      User                    @relation("glucose_reading_owner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor      User?                   @relation("glucose_reading_actor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  source     GlucoseSource           @relation(fields: [ownerId, sourceId], references: [ownerId, id], onDelete: Restrict, onUpdate: Restrict)
+  keys       GlucoseIdempotencyKey[]
+
+  @@unique([sourceId, externalId])
+  @@unique([ownerId, revision])
+  @@unique([ownerId, id])
+  @@index([ownerId, measuredAt(sort: Desc), id(sort: Desc)])
+  @@map("glucose_readings")
+}
+
+model GlucoseIdempotencyKey {
+  id        String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorId   String         @map("actor_id") @db.Uuid
+  ownerId   String         @map("owner_id") @db.Uuid
+  operation String         @db.VarChar(40)
+  key       String         @db.VarChar(128)
+  bodyHash  Bytes          @map("body_hash")
+  readingId String         @map("reading_id") @db.Uuid
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt DateTime       @map("expires_at") @db.Timestamptz(3)
+  actor     User           @relation("glucose_key_actor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  owner     User           @relation("glucose_key_owner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reading   GlucoseReading @relation(fields: [ownerId, readingId], references: [ownerId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([actorId, ownerId, operation, key])
+  @@map("glucose_idempotency_keys")
 }
