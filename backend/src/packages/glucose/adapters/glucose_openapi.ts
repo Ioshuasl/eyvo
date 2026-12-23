@@ -14,6 +14,7 @@ import {
   NOTES_MAX,
   VALUE_PATTERN,
 } from "../schemas/glucose_create_schema.js";
+import { ENTRIES_MAX } from "../schemas/glucose_ingest_schema.js";
 
 const measurement = {
   externalId: {
@@ -33,7 +34,166 @@ const measurement = {
   unit: { type: "string", enum: ["mg/dL", "mmol/L"] },
   notes: { type: "string", minLength: 1, maxLength: NOTES_MAX, nullable: true },
 };
-const reading = object({ id: uuid, ...measurement, createdAt: dateTime });
+const reading = object({
+  id: uuid,
+  ...measurement,
+  externalId: {
+    type: "string",
+    description:
+      'Manual: client UUID. xDrip: "sgv:" and the measurement instant in epoch milliseconds.',
+  },
+  source: { type: "string", enum: ["manual", "xdrip"] },
+  trend: {
+    type: "string",
+    nullable: true,
+    description: "Sensor trend as reported by the source.",
+  },
+  createdAt: dateTime,
+});
+
+const count = { type: "integer", minimum: 0 };
+const secretField = {
+  type: "string",
+  description: "Shown only in this response. Goes in the xDrip base URL.",
+};
+const sourceId = {
+  name: "id",
+  in: "path",
+  required: true,
+  schema: uuid,
+};
+const notFound = problemResponse(404, "NOT_FOUND", "Not Found");
+const sourceLimit = problemResponse(409, "SOURCE_LIMIT_REACHED", "Conflict");
+const tooMany = problemResponse(429, "TOO_MANY_REQUESTS", "Too Many Requests");
+
+const xdripPaths = {
+  "/api/v1/glucose/xdrip/v1/entries": {
+    post: {
+      security: [{ xdripApiSecret: [] }],
+      description:
+        'Nightscout v1 compatible upload used by xDrip+. Valid "sgv" entries are stored atomically; resends are duplicates; divergent content never overwrites. Invalid, sensor error and other types are counted, not stored, and do not fail the batch. The body may be gzipped.',
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "array",
+              maxItems: ENTRIES_MAX,
+              items: {
+                type: "object",
+                properties: {
+                  type: { type: "string", example: "sgv" },
+                  date: {
+                    type: "integer",
+                    description: "Measurement instant, epoch milliseconds.",
+                  },
+                  sgv: { type: "integer", description: "mg/dL." },
+                  direction: { type: "string", example: "Flat" },
+                },
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        200: successResponse(
+          object({
+            received: count,
+            stored: count,
+            duplicate: count,
+            conflict: count,
+            ignored: count,
+            sensorError: count,
+            rejected: count,
+          }),
+        ),
+        400: problemResponse(400, "MALFORMED_JSON", "Malformed JSON"),
+        401: problemResponse(401, "UNAUTHENTICATED", "Authentication required"),
+        413: problemResponse(413, "PAYLOAD_TOO_LARGE", "Payload Too Large"),
+        415: problemResponse(
+          415,
+          "UNSUPPORTED_MEDIA_TYPE",
+          "Unsupported Media Type",
+        ),
+        422: invalidInput,
+        429: tooMany,
+        ...commonFailures,
+      },
+    },
+  },
+  "/api/v1/glucose/sources": {
+    post: {
+      security: bearerSecurity,
+      description: "Creates an xDrip source and its first credential.",
+      responses: {
+        201: {
+          ...successResponse(
+            object({
+              id: uuid,
+              kind: { type: "string", enum: ["xdrip"] },
+              createdAt: dateTime,
+              secret: secretField,
+            }),
+          ),
+          description: "Created",
+        },
+        401: unauthorized,
+        409: sourceLimit,
+        422: invalidInput,
+        ...commonFailures,
+      },
+    },
+    get: {
+      security: bearerSecurity,
+      description: "xDrip sources of the authenticated owner. No secrets.",
+      responses: {
+        200: successResponse({
+          type: "array",
+          items: object({
+            id: uuid,
+            kind: { type: "string", enum: ["xdrip"] },
+            createdAt: dateTime,
+            credentialCreatedAt: { ...dateTime, nullable: true },
+          }),
+        }),
+        401: unauthorized,
+        422: invalidInput,
+        ...commonFailures,
+      },
+    },
+  },
+  "/api/v1/glucose/sources/{id}/credential": {
+    post: {
+      security: bearerSecurity,
+      parameters: [sourceId],
+      description:
+        "Rotates: revokes the active credential and issues another. The source and its history are kept.",
+      responses: {
+        201: {
+          ...successResponse(object({ secret: secretField })),
+          description: "Created",
+        },
+        401: unauthorized,
+        404: notFound,
+        409: sourceLimit,
+        422: invalidInput,
+        ...commonFailures,
+      },
+    },
+    delete: {
+      security: bearerSecurity,
+      parameters: [sourceId],
+      description: "Revokes the active credential. Idempotent.",
+      responses: {
+        204: { description: "No Content" },
+        401: unauthorized,
+        404: notFound,
+        422: invalidInput,
+        ...commonFailures,
+      },
+    },
+  },
+};
 
 const conflict = problemResponse(409, "IDEMPOTENCY_KEY_REUSED", "Conflict");
 const conflictSchema = conflict.content["application/problem+json"]
@@ -51,6 +211,7 @@ const query = (name: string, schema: object, description: string) => ({
 });
 
 export const glucosePaths = {
+  ...xdripPaths,
   "/api/v1/glucose/readings": {
     post: {
       security: bearerSecurity,

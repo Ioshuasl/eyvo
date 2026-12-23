@@ -1,7 +1,5 @@
 # Eyvo • Backend
 
-> **F1 em revisão (WIP).** O lockfile foi atualizado e a instalação congelada passou com pnpm.cmd 11.25.0. O terminal de publicação ainda usava Node 22.20.0 (`Unsupported engine: >=24.14 <25`); a matriz T01–T22 permanece sem validação no runtime exigido.
-
 Use Node 24 LTS (24.14 ou superior na mesma linha), pnpm 11.25.0 e Docker com Compose. Na raiz do monorepo execute `node tools/eyvo/check.mjs`. Os comandos abaixo rodam em backend/.
 
 ```sh
@@ -47,6 +45,14 @@ Gere uma chave e um `externalId` por medição e repita os dois ao reenviar. Por
 
 `GET /api/v1/glucose/readings` lista o histórico próprio por `measuredAt` e `id` decrescentes. Aceita `limit` (25, máximo 100), `from` e `to` (intervalo UTC `[from, to)`) e `cursor`. Repita os mesmos `limit`, `from` e `to` ao seguir `meta.pagination.nextCursor`. O cursor vale 15 minutos e perde validade ao reiniciar o processo.
 
+## Ingestão xDrip+ e worker (F3)
+
+Crie uma fonte com `POST /api/v1/glucose/sources` (o segredo aparece uma vez) e configure no xDrip+ a Base URL `https://SEGREDO@SEU_HOST/api/v1/glucose/xdrip/v1/`. Fora do ambiente local, use proxy com TLS. Rotacione com `POST` e revogue com `DELETE` em `/api/v1/glucose/sources/{id}/credential`.
+
+O processamento assíncrono é um processo separado: `docker compose up -d --wait` sobe PostgreSQL e Redis, e `pnpm start:worker` roda o dispatcher e o worker. Entregas com falha permanente voltam com `node --env-file=.env dist/src/worker.js --requeue-failed`.
+
+Contratos, recuperação de falhas e limitações: [`docs/Implementation/Eyvo-F3.md`](../docs/Implementation/Eyvo-F3.md). Carga experimental: `pnpm build` e `node tests/load/run.mjs` (requer Docker).
+
 ## Verificação
 
 ```sh
@@ -62,4 +68,4 @@ pnpm test:smoke
 pnpm audit --audit-level high
 ```
 
-Os testes descobrem os arquivos `tests/**/*.test.ts` em duas configurações Vitest: unitários fora de `tests/integration/`, integração nessa pasta. As suítes criam instâncias PostgreSQL 17 descartáveis com Testcontainers, aplicam migrations e simulam queda e recuperação com um proxy TCP. O smoke test usa o build e chaves efêmeras; não precisa de banco acessível. Gere o cliente em `generated/` antes de compilar. O override de `effect` corrige GHSA-7589-6fvf-x4pw até a atualização da cadeia Prisma.
+Os testes descobrem os arquivos `tests/**/*.test.ts` em duas configurações Vitest: unitários fora de `tests/integration/`, integração nessa pasta. As suítes criam instâncias PostgreSQL 17 e Redis 7 descartáveis com Testcontainers, aplicam migrations e simulam queda e recuperação com um proxy TCP. O smoke test executa a API e o worker compilados contra PostgreSQL e Redis descartáveis (requer Docker). Gere o cliente em `generated/` antes de compilar. O override de `effect` corrige GHSA-7589-6fvf-x4pw até a atualização da cadeia Prisma.

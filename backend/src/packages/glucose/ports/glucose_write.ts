@@ -1,3 +1,4 @@
+import type { GlucoseEvent } from "../models/glucose_event.js";
 import type {
   GlucoseMeasurement,
   GlucoseReading,
@@ -26,7 +27,7 @@ export interface NewReading extends GlucoseMeasurement {
 
 export interface GlucoseWork {
   /** Holds the owner's stream row until commit, serializing their writes. */
-  lockStream(ownerId: string, now: Date): Promise<void>;
+  lockStream(ownerId: string, now: Date): Promise<string>;
   findKey(scope: IdempotencyScope): Promise<IdempotencyRecord | null>;
   showReading(ownerId: string, id: string): Promise<GlucoseReading>;
   ensureManualSource(ownerId: string, now: Date): Promise<string>;
@@ -34,7 +35,9 @@ export interface GlucoseWork {
     sourceId: string,
     externalId: string,
   ): Promise<GlucoseReading | null>;
-  advanceStream(ownerId: string): Promise<bigint>;
+  advanceStream(ownerId: string, count: number): Promise<bigint>;
+  /** Writes each event with its pending delivery, in the same transaction. */
+  createEvents(events: readonly GlucoseEvent[], now: Date): Promise<void>;
   createReading(reading: NewReading): Promise<GlucoseReading>;
   saveKey(
     scope: IdempotencyScope,

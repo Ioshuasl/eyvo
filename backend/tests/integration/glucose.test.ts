@@ -142,6 +142,8 @@ test("registers a reading and returns it in the history", async () => {
   expect(created.body.data).toEqual({
     id: expect.any(String),
     externalId: body.externalId,
+    source: "manual",
+    trend: null,
     measuredAt: body.measuredAt,
     value: "5.5",
     unit: "mmol/L",

@@ -1,5 +1,10 @@
 export type SecurityEventType =
-  "session.created" | "session.logout" | "session.revoked" | "refresh.reused";
+  | "session.created"
+  | "session.logout"
+  | "session.revoked"
+  | "refresh.reused"
+  | "glucose_credential.issued"
+  | "glucose_credential.revoked";
 
 export interface SecurityEvent {
   readonly eventType: SecurityEventType;

@@ -2,21 +2,75 @@ import { randomBytes } from "node:crypto";
 import type { RequestHandler, Router } from "express";
 import type { DatabaseSession } from "../../infra/database/database.js";
 import type { Clock } from "../../shared/types/clock.js";
+import type { RecordSecurityEvent } from "../audit/audit_public.js";
+import type { UserStatus } from "../user/user_public.js";
+import { credentialSecrets } from "./adapters/credential_secrets.js";
 import { SignedGlucoseCursor } from "./adapters/signed_glucose_cursor.js";
-import { GlucoseController } from "./controllers/glucose_controller.js";
+import { xdripAuthentication } from "./adapters/xdrip/xdrip_authentication.js";
+import { readXdripLimits } from "./adapters/xdrip/xdrip_limits.js";
+import {
+  GlucoseController,
+  type ReportIngest,
+} from "./controllers/glucose_controller.js";
 import { glucoseEndpoint } from "./endpoints/glucose_endpoint.js";
+import type {
+  ChangeNotifier,
+  DeliveryQueue,
+} from "./ports/glucose_delivery.js";
+import type {
+  GlucoseIngestTransaction,
+  GlucoseIngestWork,
+} from "./ports/glucose_ingest.js";
+import type {
+  GlucoseSourceTransaction,
+  GlucoseSourceWork,
+} from "./ports/glucose_source.js";
 import type { GlucoseTransaction, GlucoseWork } from "./ports/glucose_write.js";
+import { GlucoseConflictCreateRepository } from "./repositories/glucose_conflict_create_repository.js";
+import { GlucoseCredentialCreateRepository } from "./repositories/glucose_credential_create_repository.js";
+import { GlucoseCredentialDeleteRepository } from "./repositories/glucose_credential_delete_repository.js";
+import { GlucoseCredentialFindRepository } from "./repositories/glucose_credential_find_repository.js";
+import { GlucoseCredentialShowRepository } from "./repositories/glucose_credential_show_repository.js";
+import { GlucoseDeliveryBeginRepository } from "./repositories/glucose_delivery_begin_repository.js";
+import { GlucoseDeliveryCompleteRepository } from "./repositories/glucose_delivery_complete_repository.js";
+import { GlucoseDeliveryFailRepository } from "./repositories/glucose_delivery_fail_repository.js";
+import { GlucoseDeliveryRequeueRepository } from "./repositories/glucose_delivery_requeue_repository.js";
+import { GlucoseDeliveryRetryRepository } from "./repositories/glucose_delivery_retry_repository.js";
+import { GlucoseEventCreateRepository } from "./repositories/glucose_event_create_repository.js";
 import { GlucoseIdempotencyFindRepository } from "./repositories/glucose_idempotency_find_repository.js";
 import { GlucoseIdempotencySaveRepository } from "./repositories/glucose_idempotency_save_repository.js";
+import { GlucoseOutboxClaimRepository } from "./repositories/glucose_outbox_claim_repository.js";
+import { GlucoseOutboxDeleteRepository } from "./repositories/glucose_outbox_delete_repository.js";
+import { GlucoseOutboxPublishRepository } from "./repositories/glucose_outbox_publish_repository.js";
+import { GlucoseOutboxReleaseRepository } from "./repositories/glucose_outbox_release_repository.js";
+import { GlucoseOutboxShowRepository } from "./repositories/glucose_outbox_show_repository.js";
 import { GlucoseReadingCreateRepository } from "./repositories/glucose_reading_create_repository.js";
 import { GlucoseReadingFindRepository } from "./repositories/glucose_reading_find_repository.js";
+import { GlucoseReadingImportRepository } from "./repositories/glucose_reading_import_repository.js";
 import { GlucoseReadingIndexRepository } from "./repositories/glucose_reading_index_repository.js";
+import { GlucoseReadingMatchRepository } from "./repositories/glucose_reading_match_repository.js";
 import { GlucoseReadingShowRepository } from "./repositories/glucose_reading_show_repository.js";
+import { GlucoseSourceCreateRepository } from "./repositories/glucose_source_create_repository.js";
 import { GlucoseSourceEnsureRepository } from "./repositories/glucose_source_ensure_repository.js";
+import { GlucoseSourceIndexRepository } from "./repositories/glucose_source_index_repository.js";
+import { GlucoseSourceShowRepository } from "./repositories/glucose_source_show_repository.js";
 import { GlucoseStreamAdvanceRepository } from "./repositories/glucose_stream_advance_repository.js";
 import { GlucoseStreamLockRepository } from "./repositories/glucose_stream_lock_repository.js";
 import { GlucoseCreateService } from "./services/glucose_create_service.js";
+import { GlucoseCredentialAuthenticateService } from "./services/glucose_credential_authenticate_service.js";
+import { GlucoseCredentialCreateService } from "./services/glucose_credential_create_service.js";
+import { GlucoseCredentialDeleteService } from "./services/glucose_credential_delete_service.js";
+import { GlucoseDeliveryProcessService } from "./services/glucose_delivery_process_service.js";
 import { GlucoseIndexService } from "./services/glucose_index_service.js";
+import {
+  GlucoseOutboxDispatchService,
+  type DispatchSettings,
+} from "./services/glucose_outbox_dispatch_service.js";
+import { GlucoseReadingIngestService } from "./services/glucose_reading_ingest_service.js";
+import { GlucoseSourceCreateService } from "./services/glucose_source_create_service.js";
+import { GlucoseSourceIndexService } from "./services/glucose_source_index_service.js";
+
+export type { ReportIngest };
 
 export function createGlucosePorts(db: DatabaseSession): GlucoseWork {
   const lock = new GlucoseStreamLockRepository(db);
@@ -26,6 +80,7 @@ export function createGlucosePorts(db: DatabaseSession): GlucoseWork {
   const find = new GlucoseReadingFindRepository(db);
   const advance = new GlucoseStreamAdvanceRepository(db);
   const create = new GlucoseReadingCreateRepository(db);
+  const events = new GlucoseEventCreateRepository(db);
   const saveKey = new GlucoseIdempotencySaveRepository(db);
   return {
     lockStream: (ownerId, now) => lock.execute(ownerId, now),
@@ -33,26 +88,181 @@ export function createGlucosePorts(db: DatabaseSession): GlucoseWork {
     showReading: (ownerId, id) => show.execute(ownerId, id),
     ensureManualSource: (ownerId, now) => source.execute(ownerId, now),
     findReading: (sourceId, externalId) => find.execute(sourceId, externalId),
-    advanceStream: (ownerId) => advance.execute(ownerId),
+    advanceStream: (ownerId, count) => advance.execute(ownerId, count),
     createReading: (reading) => create.execute(reading),
+    createEvents: (list, now) => events.execute(list, now),
     saveKey: (scope, record, now) => saveKey.execute(scope, record, now),
   };
 }
 
+export function createGlucoseIngestPorts(
+  db: DatabaseSession,
+): GlucoseIngestWork {
+  const lock = new GlucoseStreamLockRepository(db);
+  const credential = new GlucoseCredentialShowRepository(db);
+  const match = new GlucoseReadingMatchRepository(db);
+  const advance = new GlucoseStreamAdvanceRepository(db);
+  const readings = new GlucoseReadingImportRepository(db);
+  const conflicts = new GlucoseConflictCreateRepository(db);
+  const events = new GlucoseEventCreateRepository(db);
+  return {
+    lockStream: (ownerId, now) => lock.execute(ownerId, now),
+    isCredentialActive: (id) => credential.execute(id),
+    matchReadings: (sourceId, ids) => match.execute(sourceId, ids),
+    advanceStream: (ownerId, count) => advance.execute(ownerId, count),
+    importReadings: (list) => readings.execute(list),
+    saveConflicts: (list) => conflicts.execute(list),
+    createEvents: (list, now) => events.execute(list, now),
+  };
+}
+
+export function createGlucoseSourcePorts(
+  db: DatabaseSession,
+  audit: RecordSecurityEvent,
+): GlucoseSourceWork {
+  const lock = new GlucoseStreamLockRepository(db);
+  const index = new GlucoseSourceIndexRepository(db);
+  const source = new GlucoseSourceCreateRepository(db);
+  const show = new GlucoseSourceShowRepository(db);
+  const create = new GlucoseCredentialCreateRepository(db);
+  const revoke = new GlucoseCredentialDeleteRepository(db);
+  return {
+    lockStream: (ownerId, now) => lock.execute(ownerId, now),
+    indexSources: (ownerId) => index.execute(ownerId),
+    hasSource: (ownerId, sourceId) => show.execute(ownerId, sourceId),
+    createSource: (ownerId, now) => source.execute(ownerId, now),
+    createCredential: (ownerId, sourceId, hash, now) =>
+      create.execute(ownerId, sourceId, hash, now),
+    revokeCredential: (ownerId, sourceId, now) =>
+      revoke.execute(ownerId, sourceId, now),
+    record: (eventType, actor, createdAt) =>
+      audit({
+        eventType,
+        actorId: actor.userId,
+        sessionId: actor.sessionId,
+        requestId: actor.requestId,
+        createdAt,
+      }),
+  };
+}
+
+export interface GlucoseModuleOptions {
+  readonly transaction: GlucoseTransaction;
+  readonly ingestTransaction: GlucoseIngestTransaction;
+  readonly sourceTransaction: GlucoseSourceTransaction;
+  readonly authenticate: RequestHandler;
+  readonly ownerStatus: (ownerId: string) => Promise<UserStatus | null>;
+  readonly env: NodeJS.ProcessEnv;
+  readonly report: ReportIngest;
+  readonly clock: Clock;
+}
+
 export function createGlucoseModule(
   db: DatabaseSession,
-  transaction: GlucoseTransaction,
-  authenticate: RequestHandler,
-  clock: Clock,
+  options: GlucoseModuleOptions,
 ): Router {
+  const { clock } = options;
   const readings = new GlucoseReadingIndexRepository(db);
-  const controller = new GlucoseController({
-    create: new GlucoseCreateService(transaction, clock),
-    index: new GlucoseIndexService(
-      (scope, take, after) => readings.execute(scope, take, after),
-      new SignedGlucoseCursor(randomBytes(32)),
+  const sources = new GlucoseSourceIndexRepository(db);
+  const credential = new GlucoseCredentialFindRepository(db);
+  const devices = new GlucoseCredentialAuthenticateService(
+    {
+      find: (hash) => credential.execute(hash),
+      ownerStatus: options.ownerStatus,
+    },
+    credentialSecrets,
+  );
+  const controller = new GlucoseController(
+    {
+      create: new GlucoseCreateService(options.transaction, clock),
+      index: new GlucoseIndexService(
+        (scope, take, after) => readings.execute(scope, take, after),
+        new SignedGlucoseCursor(randomBytes(32)),
+        clock,
+      ),
+      ingest: new GlucoseReadingIngestService(options.ingestTransaction, clock),
+      sourceCreate: new GlucoseSourceCreateService(
+        options.sourceTransaction,
+        credentialSecrets,
+        clock,
+      ),
+      sourceIndex: new GlucoseSourceIndexService((ownerId) =>
+        sources.execute(ownerId),
+      ),
+      credentialCreate: new GlucoseCredentialCreateService(
+        options.sourceTransaction,
+        credentialSecrets,
+        clock,
+      ),
+      credentialDelete: new GlucoseCredentialDeleteService(
+        options.sourceTransaction,
+        clock,
+      ),
+    },
+    options.report,
+  );
+  return glucoseEndpoint(
+    controller,
+    options.authenticate,
+    xdripAuthentication(
+      (header) => devices.execute(header),
+      readXdripLimits(options.env),
       clock,
     ),
-  });
-  return glucoseEndpoint(controller, authenticate);
+  );
+}
+
+/** Outbox use cases of the worker process. */
+export function createGlucoseDelivery(
+  db: DatabaseSession,
+  queue: DeliveryQueue,
+  notifier: ChangeNotifier,
+  settings: DispatchSettings,
+  clock: Clock,
+) {
+  const claim = new GlucoseOutboxClaimRepository(db);
+  const publish = new GlucoseOutboxPublishRepository(db);
+  const release = new GlucoseOutboxReleaseRepository(db);
+  const begin = new GlucoseDeliveryBeginRepository(db);
+  const complete = new GlucoseDeliveryCompleteRepository(db);
+  const retry = new GlucoseDeliveryRetryRepository(db);
+  const fail = new GlucoseDeliveryFailRepository(db);
+  const stats = new GlucoseOutboxShowRepository(db);
+  const purge = new GlucoseOutboxDeleteRepository(db);
+  const dispatch = new GlucoseOutboxDispatchService(
+    {
+      claim: (now, take, token, until) =>
+        claim.execute(now, take, token, until),
+      markPublished: (ids, token, now, at) =>
+        publish.execute(ids, token, now, at),
+      release: (ids, token, at) => release.execute(ids, token, at),
+    },
+    queue,
+    settings,
+    clock,
+  );
+  const processing = new GlucoseDeliveryProcessService(
+    {
+      begin: (id, now, at) => begin.execute(id, now, at),
+      complete: (id, now) => complete.execute(id, now),
+      retry: (id, at, code) => retry.execute(id, at, code),
+      fail: (id, now, code) => fail.execute(id, now, code),
+    },
+    notifier,
+    settings.reconcileMs,
+    clock,
+  );
+  return {
+    dispatch: () => dispatch.execute(),
+    process: (id: string) => processing.execute(id),
+    stats: () => stats.execute(clock()),
+    purge: (before: Date, take: number) => purge.execute(before, take),
+  };
+}
+
+export function requeueGlucoseDeliveries(
+  db: DatabaseSession,
+  now: Date,
+): Promise<string[]> {
+  return new GlucoseDeliveryRequeueRepository(db).execute(now);
 }

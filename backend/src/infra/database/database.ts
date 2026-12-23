@@ -21,10 +21,9 @@ function connectionFailure(error: unknown): boolean {
   )
     return true;
   if (error.code === "P2028") {
-    const reason = error.meta?.error;
-    return (
-      typeof reason === "string" &&
-      reason.includes("Unable to start a transaction in the given time")
+    // Prisma 7 leaves meta empty here and states the reason in the message.
+    return `${String(error.meta?.error)} ${error.message}`.includes(
+      "Unable to start a transaction in the given time",
     );
   }
   if (error.code === "P2010") {

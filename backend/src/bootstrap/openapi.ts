@@ -9,6 +9,13 @@ export const apiDocument = {
   components: {
     securitySchemes: {
       bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
+      xdripApiSecret: {
+        type: "apiKey",
+        in: "header",
+        name: "api-secret",
+        description:
+          "SHA-1 (hex) of the source secret, as sent by xDrip+. Ingestion only.",
+      },
     },
   },
 };

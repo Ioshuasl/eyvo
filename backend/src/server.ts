@@ -15,7 +15,9 @@ export async function start(env: NodeJS.ProcessEnv) {
   const local = config.NODE_ENV === "development";
   let server: Server;
   try {
-    const mount = await composeApi(db, env);
+    const mount = await composeApi(db, env, undefined, (report) =>
+      logger.info(report, "ingest"),
+    );
     server = createApp(db.probe, logger, local, {
       mount,
       document: apiDocument,

@@ -1,25 +1,128 @@
 import assert from "node:assert/strict";
-import { start } from "../dist/src/server.js";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { RedisContainer } from "@testcontainers/redis";
+import { Redis } from "ioredis";
 import { ephemeralKeys } from "./fixtures/ephemeral_keys.mjs";
 
-const { server, shutdown } = await start({
-  ...ephemeralKeys().env,
-  NODE_ENV: "test",
-  DATABASE_URL: "postgresql://localhost/synthetic",
-  PORT: "0",
-});
+/** Runs the compiled API and worker as separate processes on real services. */
+const [postgres, redis] = await Promise.all([
+  new PostgreSqlContainer("postgres:17-alpine").start(),
+  new RedisContainer("redis:7-alpine").start(),
+]);
+const children = [];
+let subscriber;
+
+async function freePort() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  server.close();
+  return port;
+}
+
+function run(script, env) {
+  const child = spawn(process.execPath, [script], {
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.output = "";
+  child.stdout.on("data", (data) => (child.output += data));
+  child.stderr.on("data", (data) => (child.output += data));
+  children.push(child);
+  return child;
+}
+
+async function until(check, label) {
+  const end = Date.now() + 30_000;
+  for (;;) {
+    if (await check().catch(() => false)) return;
+    assert(Date.now() < end, `Timed out: ${label}`);
+    await delay(100);
+  }
+}
+
 try {
-  const address = server.address();
-  assert(address && typeof address !== "string");
-  const endpoint = `http://127.0.0.1:${address.port}/api/v1`;
-  const live = await globalThis.fetch(`${endpoint}/health/live`);
-  assert.equal(live.status, 200);
-  await live.arrayBuffer();
-  const profile = await globalThis.fetch(`${endpoint}/users/me`);
+  const DATABASE_URL = postgres.getConnectionUri();
+  execFileSync(
+    process.execPath,
+    ["node_modules/prisma/build/index.js", "migrate", "deploy"],
+    { env: { ...process.env, DATABASE_URL } },
+  );
+  const port = await freePort();
+  const env = {
+    ...ephemeralKeys().env,
+    NODE_ENV: "test",
+    PORT: String(port),
+    DATABASE_URL,
+    REDIS_URL: redis.getConnectionUrl(),
+    EYVO_OUTBOX_POLL_MS: "100",
+  };
+  const announced = [];
+  subscriber = new Redis(redis.getConnectionUrl());
+  subscriber.on("message", (_channel, message) => announced.push(message));
+  await subscriber.subscribe("eyvo:glucose.changed");
+
+  const api = run("dist/src/server.js", env);
+  const worker = run("dist/src/worker.js", env);
+  const endpoint = `http://127.0.0.1:${port}/api/v1`;
+  const call = (path, options) => globalThis.fetch(endpoint + path, options);
+  await until(async () => (await call("/health/ready")).ok, "api ready");
+
+  const profile = await call("/users/me");
   assert.equal(profile.status, 401);
   assert.equal(profile.headers.get("www-authenticate"), "Bearer");
   assert.equal((await profile.json()).code, "UNAUTHENTICATED");
+
+  const json = { "Content-Type": "application/json" };
+  const account = JSON.stringify({
+    email: "smoke@example.invalid",
+    password: "senha sintética longa",
+  });
+  const post = { method: "POST", headers: json, body: account };
+  assert.equal((await call("/auth/register", post)).status, 200);
+  const login = await (await call("/auth/login", post)).json();
+  const authorization = `Bearer ${login.data.accessToken}`;
+  const source = await call("/glucose/sources", {
+    method: "POST",
+    headers: { Authorization: authorization },
+  });
+  assert.equal(source.status, 201);
+  const { secret } = (await source.json()).data;
+
+  const upload = await call("/glucose/xdrip/v1/entries", {
+    method: "POST",
+    headers: {
+      ...json,
+      "api-secret": createHash("sha1").update(secret).digest("hex"),
+    },
+    body: JSON.stringify([
+      { type: "sgv", date: Date.now(), sgv: 123, direction: "Flat" },
+    ]),
+  });
+  assert.equal(upload.status, 200);
+  assert.equal((await upload.json()).data.stored, 1);
+  await until(async () => announced.length === 1, "worker announcement");
+  assert.equal(JSON.parse(announced[0]).revision, "1");
+
+  for (const child of [worker, api]) {
+    const exited = once(child, "exit");
+    child.kill("SIGTERM");
+    const [code] = await exited;
+    // Windows cannot deliver SIGTERM to a child; it terminates the process.
+    if (process.platform !== "win32") assert.equal(code, 0);
+  }
+  for (const child of children) assert(!child.output.includes(secret));
+} catch (error) {
+  for (const child of children) process.stderr.write(child.output);
+  throw error;
 } finally {
-  await shutdown();
+  subscriber?.disconnect();
+  for (const child of children) child.kill();
+  await Promise.all([postgres.stop(), redis.stop()]);
 }
-assert.equal(server.listening, false);

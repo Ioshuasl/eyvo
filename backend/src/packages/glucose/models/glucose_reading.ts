@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 export type GlucoseUnit = "mg/dL" | "mmol/L";
+export type GlucoseSourceKind = "manual" | "xdrip";
 
 export interface GlucoseMeasurement {
   readonly externalId: string;
@@ -13,6 +14,8 @@ export interface GlucoseMeasurement {
 
 export interface GlucoseReading extends GlucoseMeasurement {
   readonly id: string;
+  readonly source: GlucoseSourceKind;
+  readonly trend: string | null;
   readonly createdAt: Date;
 }
 
@@ -39,9 +42,11 @@ export function presentReading(reading: GlucoseReading) {
   return {
     id: reading.id,
     externalId: reading.externalId,
+    source: reading.source,
     measuredAt: reading.measuredAt.toISOString(),
     value: reading.value,
     unit: reading.unit,
+    trend: reading.trend,
     notes: reading.notes,
     createdAt: reading.createdAt.toISOString(),
   };

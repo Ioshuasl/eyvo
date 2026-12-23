@@ -1,0 +1,421 @@
+import { randomUUID } from "node:crypto";
+import {
+  PostgreSqlContainer,
+  type StartedPostgreSqlContainer,
+} from "@testcontainers/postgresql";
+import {
+  RedisContainer,
+  type StartedRedisContainer,
+} from "@testcontainers/redis";
+import { Redis } from "ioredis";
+import { pino } from "pino";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  test,
+} from "vitest";
+import { requeueFailed, startWorker } from "../../src/bootstrap/worker.js";
+import { createDatabase } from "../../src/infra/database/database.js";
+import { createJobPublisher } from "../../src/infra/queue/job_queue.js";
+import {
+  createGlucoseDelivery,
+  createGlucoseIngestPorts,
+} from "../../src/packages/glucose/glucose_module.js";
+import type {
+  ChangeNotification,
+  ChangeNotifier,
+  DeliveryQueue,
+} from "../../src/packages/glucose/ports/glucose_delivery.js";
+import { GlucoseReadingIngestService } from "../../src/packages/glucose/services/glucose_reading_ingest_service.js";
+import { prismaMigration } from "../fixtures/migrate.js";
+import { tcpSwitch } from "../fixtures/tcp_switch.js";
+
+let postgres: StartedPostgreSqlContainer | undefined;
+let redis: StartedRedisContainer | undefined;
+let db: ReturnType<typeof createDatabase>;
+let url: string;
+let admin: Redis;
+let subscriber: Redis;
+let relay: Awaited<ReturnType<typeof tcpSwitch>>;
+let prefix: string;
+let heard: ChangeNotification[];
+let logs: string[];
+let time: number;
+const cleanups: (() => Promise<unknown>)[] = [];
+
+const clock = () => new Date(time);
+const logger = () =>
+  pino({ base: null }, { write: (line: string) => void logs.push(line) });
+
+beforeAll(async () => {
+  [postgres, redis] = await Promise.all([
+    new PostgreSqlContainer("postgres:17-alpine").start(),
+    new RedisContainer("redis:7-alpine").start(),
+  ]);
+  url = postgres.getConnectionUri();
+  prismaMigration(url, "migrate", "deploy");
+  db = createDatabase(url);
+  admin = new Redis(redis.getConnectionUrl());
+  subscriber = new Redis(redis.getConnectionUrl());
+  subscriber.on("pmessage", (_pattern, _channel, message) => {
+    heard.push(JSON.parse(message) as ChangeNotification);
+  });
+  await subscriber.psubscribe("*:glucose.changed");
+  relay = await tcpSwitch(redis.getHost(), redis.getPort());
+});
+
+afterAll(async () => {
+  admin?.disconnect();
+  subscriber?.disconnect();
+  await relay?.close();
+  await db?.close();
+  await Promise.all([postgres?.stop(), redis?.stop()]);
+});
+
+beforeEach(async () => {
+  prefix = `t-${randomUUID().slice(0, 8)}`;
+  heard = [];
+  logs = [];
+  time = Date.parse("2026-12-23T12:00:00.000Z");
+  relay.set(true);
+  await db.client.glucoseOutboxEvent.deleteMany();
+});
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  await admin.flushall();
+});
+
+/** Stores readings through the real ingestion, producing their events. */
+async function ingest(size: number) {
+  const owner = await db.client.user.create({
+    data: { emailNormalized: `${randomUUID()}@example.invalid` },
+    select: { id: true },
+  });
+  const source = await db.client.glucoseSource.create({
+    data: { ownerId: owner.id, kind: "xdrip", sourceKey: randomUUID() },
+    select: { id: true },
+  });
+  const credential = await db.client.glucoseSourceCredential.create({
+    data: {
+      ownerId: owner.id,
+      sourceId: source.id,
+      tokenHash: Uint8Array.from(Buffer.alloc(32, randomUUID())),
+      createdAt: clock(),
+    },
+    select: { id: true },
+  });
+  const service = new GlucoseReadingIngestService(
+    (work) => db.transaction((tx) => work(createGlucoseIngestPorts(tx))),
+    clock,
+  );
+  await service.execute(
+    { ownerId: owner.id, sourceId: source.id, credentialId: credential.id },
+    Array.from({ length: size }, (_, index) => ({
+      externalId: `sgv:${index}`,
+      measuredAt: new Date(time - index * 1000),
+      value: "111",
+      unit: "mg/dL" as const,
+      trend: null,
+    })),
+    randomUUID(),
+  );
+  return owner.id;
+}
+
+const deliveries = () => db.client.glucoseOutboxDelivery.findMany();
+const statuses = async () =>
+  (await deliveries()).map((delivery) => delivery.status);
+
+async function until(check: () => Promise<boolean> | boolean, ms = 15_000) {
+  const end = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > end) throw new Error("Condition not reached");
+    await new Promise((done) => setTimeout(done, 50));
+  }
+}
+
+const allProcessed = async () =>
+  (await statuses()).every((status) => status === "processed");
+
+async function worker(overrides: NodeJS.ProcessEnv = {}) {
+  const instance = await startWorker(
+    {
+      DATABASE_URL: url,
+      REDIS_URL: `redis://127.0.0.1:${relay.port}`,
+      EYVO_QUEUE_PREFIX: prefix,
+      EYVO_OUTBOX_POLL_MS: "50",
+      EYVO_OUTBOX_RECONCILE_MS: "500",
+      ...overrides,
+    },
+    logger(),
+  );
+  cleanups.push(() => instance.shutdown());
+  return instance;
+}
+
+/** The use cases with a controllable clock, queue and notifier. */
+function parts(queue: DeliveryQueue, notifier?: ChangeNotifier) {
+  const sent: ChangeNotification[] = [];
+  return {
+    sent,
+    ...createGlucoseDelivery(
+      db.client,
+      queue,
+      notifier ?? { notify: async (item) => void sent.push(item) },
+      { batch: 100, leaseMs: 30_000, reconcileMs: 60_000 },
+      clock,
+    ),
+  };
+}
+
+const recording = () => {
+  const ids: string[] = [];
+  return {
+    ids,
+    publish: async (batch: readonly string[]) => void ids.push(...batch),
+  };
+};
+
+test("F3-T22: publishes, announces and records one receipt per event", async () => {
+  await ingest(3);
+  const instance = await worker();
+  await until(allProcessed);
+  const events = await db.client.glucoseOutboxEvent.findMany();
+  expect(heard.map((item) => item.eventId).sort()).toEqual(
+    events.map((event) => event.id).sort(),
+  );
+  expect(heard.map((item) => item.revision).sort()).toEqual(["1", "2", "3"]);
+  expect(Object.keys(heard[0] ?? {}).sort()).toEqual([
+    "eventId",
+    "occurredAt",
+    "revision",
+    "streamId",
+    "version",
+  ]);
+  expect((await deliveries()).map((delivery) => delivery.attempts)).toEqual([
+    1, 1, 1,
+  ]);
+  expect(instance.counters.processed).toBe(3);
+});
+
+test("F3-T23/T24: keeps events while Redis is away and delivers them after", async () => {
+  relay.set(false);
+  const instance = await worker();
+  await ingest(2);
+  await until(() => instance.counters.publishFailed > 0);
+  expect(await statuses()).toEqual(["pending", "pending"]);
+  expect(await db.client.glucoseReading.count()).toBeGreaterThanOrEqual(2);
+  relay.set(true);
+  await until(allProcessed, 40_000);
+  expect(new Set(heard.map((item) => item.eventId)).size).toBe(2);
+}, 60_000);
+
+test("F3-T25: a failure between publishing and confirming only repeats the job", async () => {
+  await ingest(1);
+  const queue = recording();
+  let fail = true;
+  const delivery = parts({
+    publish: async (ids) => {
+      await queue.publish(ids);
+      if (fail) throw new Error("connection lost after publishing");
+    },
+  });
+  expect(await delivery.dispatch()).toEqual({
+    status: "unavailable",
+    count: 1,
+  });
+  expect(await statuses()).toEqual(["pending"]);
+  fail = false;
+  expect(await delivery.dispatch()).toEqual({ status: "published", count: 0 });
+  time += 60_000;
+  await delivery.dispatch();
+  expect(queue.ids).toHaveLength(2);
+  expect(new Set(queue.ids).size).toBe(1);
+  const [id = ""] = queue.ids;
+  expect(await delivery.process(id)).toBe("processed");
+  expect(await delivery.process(id)).toBe("skipped");
+  expect(delivery.sent).toHaveLength(1);
+});
+
+test("F3-T26: concurrent dispatchers never claim the same delivery", async () => {
+  await ingest(250);
+  const first = recording();
+  const second = recording();
+  const one = parts(first);
+  const two = parts(second);
+  await Promise.all([one.dispatch(), two.dispatch(), one.dispatch()]);
+  const ids = [...first.ids, ...second.ids];
+  expect(ids).toHaveLength(250);
+  expect(new Set(ids).size).toBe(250);
+});
+
+test("F3-T27/T28: retries with backoff and then keeps a dead letter", async () => {
+  await ingest(1);
+  const queue = recording();
+  const broken = parts(queue, {
+    notify: () => Promise.reject(new Error("synthetic")),
+  });
+  await broken.dispatch();
+  const [id = ""] = queue.ids;
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const outcome = await broken.process(id);
+    expect(outcome).toBe(attempt < 5 ? "retry" : "failed");
+    const [row] = await deliveries();
+    expect(row?.attempts).toBe(attempt);
+    if (attempt < 5) {
+      const delay = (row?.nextAttemptAt.getTime() ?? 0) - time;
+      expect(delay).toBeGreaterThanOrEqual(2000 * 2 ** (attempt - 1));
+      expect(delay).toBeLessThan(2500 * 2 ** (attempt - 1) + 1);
+      // Not due yet, so no dispatcher takes it.
+      expect((await broken.dispatch()).count).toBe(0);
+      time += delay;
+      expect((await broken.dispatch()).count).toBe(1);
+    }
+  }
+  expect(await deliveries()).toMatchObject([
+    { status: "failed", errorCode: "NOTIFY_FAILED" },
+  ]);
+  expect(await broken.stats()).toMatchObject({ failed: 1, pending: 0 });
+  time += 3_600_000;
+  expect((await broken.dispatch()).count).toBe(0);
+  expect(await broken.process(id)).toBe("skipped");
+
+  const [before] = await db.client.glucoseOutboxEvent.findMany();
+  expect(
+    await requeueFailed(
+      { DATABASE_URL: url, REDIS_URL: "redis://127.0.0.1:1" },
+      logger(),
+    ),
+  ).toBe(1);
+  expect(await deliveries()).toMatchObject([
+    { status: "pending", attempts: 0, reprocessCount: 1, errorCode: null },
+  ]);
+  expect(logs.join("")).toContain(String(before?.id));
+});
+
+test("an unsupported contract version fails at once", async () => {
+  await ingest(1);
+  await db.client.glucoseOutboxEvent.updateMany({ data: { schemaVersion: 2 } });
+  const queue = recording();
+  const delivery = parts(queue);
+  await delivery.dispatch();
+  expect(await delivery.process(queue.ids[0] ?? "")).toBe("failed");
+  expect(await deliveries()).toMatchObject([
+    { errorCode: "UNSUPPORTED_EVENT", attempts: 1 },
+  ]);
+  expect(delivery.sent).toEqual([]);
+});
+
+test("F3-T29: losing the receipt repeats the same eventId, never a new fact", async () => {
+  await ingest(1);
+  await db.client.$executeRawUnsafe(`
+    CREATE FUNCTION lose_receipt() RETURNS trigger AS $$
+    BEGIN RAISE EXCEPTION 'synthetic crash'; END $$ LANGUAGE plpgsql
+  `);
+  await db.client.$executeRawUnsafe(`
+    CREATE TRIGGER lose_receipt BEFORE UPDATE ON glucose_outbox_deliveries
+    FOR EACH ROW WHEN (NEW.status = 'processed')
+    EXECUTE FUNCTION lose_receipt()
+  `);
+  const queue = recording();
+  const delivery = parts(queue);
+  await delivery.dispatch();
+  const [id = ""] = queue.ids;
+  try {
+    await expect(delivery.process(id)).rejects.toThrow();
+  } finally {
+    await db.client.$executeRawUnsafe(
+      "DROP TRIGGER lose_receipt ON glucose_outbox_deliveries",
+    );
+    await db.client.$executeRawUnsafe("DROP FUNCTION lose_receipt");
+  }
+  time += 60_000;
+  expect((await delivery.dispatch()).count).toBe(1);
+  expect(await delivery.process(id)).toBe("processed");
+  expect(delivery.sent).toHaveLength(2);
+  expect(delivery.sent[0]).toEqual(delivery.sent[1]);
+});
+
+test("F3-T40: publishes again the jobs that Redis lost", async () => {
+  await ingest(3);
+  const publisher = createJobPublisher(
+    redis?.getConnectionUrl() ?? "",
+    "glucose-outbox",
+    prefix,
+    () => undefined,
+  );
+  cleanups.push(() => publisher.close());
+  // Published with no worker running, then the whole queue disappears.
+  const delivery = parts(publisher);
+  time = Date.now() - 1000;
+  await db.client.glucoseOutboxDelivery.updateMany({
+    data: { nextAttemptAt: clock() },
+  });
+  expect((await delivery.dispatch()).count).toBe(3);
+  expect(await statuses()).toEqual(Array(3).fill("published"));
+  await admin.flushall();
+  await db.client.glucoseOutboxDelivery.updateMany({
+    data: { nextAttemptAt: new Date() },
+  });
+  await worker();
+  await until(allProcessed);
+  expect(new Set(heard.map((item) => item.eventId)).size).toBe(3);
+});
+
+test("F3-T30/T34: stops cleanly and a new worker resumes the pending events", async () => {
+  const first = await worker();
+  await first.shutdown();
+  await first.shutdown();
+  await ingest(4);
+  expect(await statuses()).toEqual(Array(4).fill("pending"));
+  await worker();
+  await until(allProcessed);
+  expect(heard).toHaveLength(4);
+});
+
+test("shuts down while Redis is unreachable", async () => {
+  relay.set(false);
+  const instance = await worker();
+  await ingest(1);
+  await until(() => instance.counters.redisErrors > 0);
+  await instance.shutdown();
+  expect(await statuses()).toEqual(["pending"]);
+}, 30_000);
+
+test("purges only processed events past the retention", async () => {
+  await ingest(3);
+  const queue = recording();
+  const delivery = parts(queue);
+  await delivery.dispatch();
+  await delivery.process(queue.ids[0] ?? "");
+  await delivery.purge(new Date(time - 1), 100);
+  expect(await deliveries()).toHaveLength(3);
+  await delivery.purge(new Date(time + 1), 100);
+  expect(await statuses()).toEqual(["published", "published"]);
+  expect(await db.client.glucoseOutboxEvent.count()).toBe(2);
+});
+
+test("the worker drains a purge backlog larger than one batch", async () => {
+  await ingest(1500);
+  await ingest(1000);
+  await db.client.glucoseOutboxDelivery.updateMany({
+    data: { status: "processed", processedAt: new Date(0) },
+  });
+  await worker();
+  await until(async () => (await db.client.glucoseOutboxEvent.count()) === 0);
+}, 60_000);
+
+test("F3-T32/T45: worker logs carry no clinical value or connection secret", async () => {
+  await ingest(1);
+  const instance = await worker();
+  await until(allProcessed);
+  await instance.shutdown();
+  const output = logs.join("");
+  expect(output).toContain('"msg":"outbox"');
+  expect(output).not.toMatch(/"value"|sgv:|postgres:\/\/|redis:\/\//);
+  expect(output).not.toMatch(/[:"]111[,"}]/);
+});

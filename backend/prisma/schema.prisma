@@ -94,6 +94,9 @@ model GlucoseSource {
   owner     User             @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   readings  GlucoseReading[]
 
+  credentials GlucoseSourceCredential[]
+  conflicts   GlucoseIngestConflict[]
+
   @@unique([ownerId, kind, sourceKey])
   @@unique([ownerId, id])
   @@map("glucose_sources")
@@ -105,7 +108,9 @@ model GlucoseStream {
   revision  BigInt   @default(0)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   owner     User     @relation(fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  events    GlucoseOutboxEvent[]
 
+  @@unique([ownerId, id])
   @@map("glucose_streams")
 }
 
@@ -127,6 +132,7 @@ model GlucoseReading {
   actor      User?                   @relation("glucose_reading_actor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   source     GlucoseSource           @relation(fields: [ownerId, sourceId], references: [ownerId, id], onDelete: Restrict, onUpdate: Restrict)
   keys       GlucoseIdempotencyKey[]
+  events     GlucoseOutboxEvent[]
 
   @@unique([sourceId, externalId])
   @@unique([ownerId, revision])
@@ -151,4 +157,77 @@ model GlucoseIdempotencyKey {
 
   @@unique([actorId, ownerId, operation, key])
   @@map("glucose_idempotency_keys")
+}
+
+model GlucoseSourceCredential {
+  id        String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId   String        @map("owner_id") @db.Uuid
+  sourceId  String        @map("source_id") @db.Uuid
+  tokenHash Bytes         @unique @map("token_hash")
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  revokedAt DateTime?     @map("revoked_at") @db.Timestamptz(3)
+  source    GlucoseSource @relation(fields: [ownerId, sourceId], references: [ownerId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  // Partial unique index (one active credential per source) lives in the migration.
+  @@index([ownerId, sourceId])
+  @@map("glucose_source_credentials")
+}
+
+model GlucoseIngestConflict {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId     String        @map("owner_id") @db.Uuid
+  sourceId    String        @map("source_id") @db.Uuid
+  externalId  String        @map("external_id") @db.VarChar(128)
+  contentHash Bytes         @map("content_hash")
+  value       Decimal       @db.Decimal(12, 4)
+  unit        String        @db.VarChar(8)
+  trend       String?       @db.VarChar(32)
+  receivedAt  DateTime      @map("received_at") @db.Timestamptz(3)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  source      GlucoseSource @relation(fields: [ownerId, sourceId], references: [ownerId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([sourceId, externalId, contentHash])
+  @@map("glucose_ingest_conflicts")
+}
+
+model GlucoseOutboxEvent {
+  id            String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type          String                  @db.VarChar(64)
+  schemaVersion Int                     @map("schema_version")
+  ownerId       String                  @map("owner_id") @db.Uuid
+  readingId     String                  @map("reading_id") @db.Uuid
+  streamId      String                  @map("stream_id") @db.Uuid
+  streamVersion BigInt                  @map("stream_version")
+  correlationId String                  @map("correlation_id") @db.Uuid
+  occurredAt    DateTime                @map("occurred_at") @db.Timestamptz(3)
+  createdAt     DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  reading       GlucoseReading          @relation(fields: [ownerId, readingId], references: [ownerId, id], onDelete: Restrict, onUpdate: Restrict)
+  stream        GlucoseStream           @relation(fields: [ownerId, streamId], references: [ownerId, id], onDelete: Restrict, onUpdate: Restrict)
+  deliveries    GlucoseOutboxDelivery[]
+
+  @@unique([readingId, type])
+  @@map("glucose_outbox_events")
+}
+
+model GlucoseOutboxDelivery {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId         String             @map("event_id") @db.Uuid
+  consumer        String             @db.VarChar(64)
+  status          String             @default("pending") @db.VarChar(16)
+  attempts        Int                @default(0)
+  publishFailures Int                @default(0) @map("publish_failures")
+  reprocessCount  Int                @default(0) @map("reprocess_count")
+  nextAttemptAt   DateTime           @map("next_attempt_at") @db.Timestamptz(3)
+  leaseToken      String?            @map("lease_token") @db.Uuid
+  leaseUntil      DateTime?          @map("lease_until") @db.Timestamptz(3)
+  publishedAt     DateTime?          @map("published_at") @db.Timestamptz(3)
+  processedAt     DateTime?          @map("processed_at") @db.Timestamptz(3)
+  failedAt        DateTime?          @map("failed_at") @db.Timestamptz(3)
+  errorCode       String?            @map("error_code") @db.VarChar(64)
+  createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  event           GlucoseOutboxEvent @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Restrict)
+
+  @@unique([eventId, consumer])
+  @@index([status, nextAttemptAt])
+  @@map("glucose_outbox_deliveries")
 }

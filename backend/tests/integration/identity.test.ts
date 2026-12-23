@@ -170,6 +170,7 @@ test("T02 migration replays without pending changes and enforces identity constr
   ).toEqual([
     { migration_name: "20261213000100_identity" },
     { migration_name: "20261222000100_glucose" },
+    { migration_name: "20261223000100_ingestion" },
   ]);
   const person = await account();
   const now = new Date(time);

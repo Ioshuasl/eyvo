@@ -1,4 +1,5 @@
 import type { Clock } from "../../../shared/types/clock.js";
+import { readingCreatedEvent } from "../models/glucose_event.js";
 import {
   measurementDigest,
   presentReading,
@@ -26,6 +27,7 @@ export class GlucoseCreateService {
     ownerId: string,
     key: string,
     measurement: GlucoseMeasurement,
+    correlationId: string,
   ): Promise<GlucoseCreateResult> {
     const scope: IdempotencyScope = {
       actorId: ownerId,
@@ -36,7 +38,7 @@ export class GlucoseCreateService {
     const digest = measurementDigest(measurement);
     return this.transaction(async (work) => {
       const now = this.clock();
-      await work.lockStream(ownerId, now);
+      const streamId = await work.lockStream(ownerId, now);
       const known = await work.findKey(scope);
       if (known && known.expiresAt > now) {
         if (!digest.equals(known.bodyHash)) return { status: "key_reused" };
@@ -48,16 +50,27 @@ export class GlucoseCreateService {
       if (existing && !digest.equals(measurementDigest(existing))) {
         return { status: "external_id_conflict" };
       }
-      const reading =
-        existing ??
-        (await work.createReading({
+      let reading = existing;
+      if (!reading) {
+        const revision = await work.advanceStream(ownerId, 1);
+        reading = await work.createReading({
           ...measurement,
           ownerId,
           actorId: ownerId,
           sourceId,
-          revision: await work.advanceStream(ownerId),
+          revision,
           now,
-        }));
+        });
+        const event = readingCreatedEvent({
+          ownerId,
+          readingId: reading.id,
+          streamId,
+          streamVersion: revision,
+          correlationId,
+          occurredAt: now,
+        });
+        await work.createEvents([event], now);
+      }
       await work.saveKey(
         scope,
         {
