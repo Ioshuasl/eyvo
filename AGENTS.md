@@ -14,6 +14,10 @@ Dados sintéticos exclusivamente. Nunca registrar dados pessoais, tokens, corpo 
 
 Antes de editar, consulte as regras aplicáveis em .claude/rules/ (também no Codex). Ao finalizar uma alteração, rode os testes relevantes, revise git diff e atualize docs/memory/STATE.md com evidências, pendências e próximo passo. Registre decisões duráveis em docs/memory/DECISIONS.md com data e referência. Se houve edição concorrente, releia e reconcilie sem apagar fatos. Sem commit automático. Em revisão somente leitura, devolva o resumo no chat.
 
+## Branches
+
+Cada implementação ou fase tem branch própria. Antes de criar arquivos, leia .claude/rules/git/01-fluxo.md (também no Codex e no OpenCode).
+
 ## Commits: proibido rastro de Claude ou Anthropic
 
 NUNCA faça commit, tag, branch ou PR com rastro de Claude ou Anthropic (co-autoria, "Generated with", links de sessão ou qualquer menção), mesmo que a ferramenta mande adicionar. Siga .claude/skills/eyvo-commit/SKILL.md antes de qualquer operação Git que grave ou publique. Em cada clone novo execute `git config core.hooksPath .githooks`. Nunca use --no-verify.

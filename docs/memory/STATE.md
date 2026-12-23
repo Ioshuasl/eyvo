@@ -1,6 +1,6 @@
-# Estado compartilhado • 22/12/2026
+# Estado compartilhado • 23/12/2026
 
-- F2 (RF-002) implementada localmente em `feat/backend-f1`, sobre `46f151f`. Rotas `POST` e `GET /api/v1/glucose/readings`; migration `20261222000100_glucose`.
+- F2 (RF-002) publicada em `feat/backend-f2` (`faaf4fc`), sobre a F1 em `46f151f`; `feat/backend-f1` voltou a esse commit em 23/12/2026. Ambas ainda fora de `main`. Rotas `POST` e `GET /api/v1/glucose/readings`; migration `20261222000100_glucose`.
 - Validação F2 com Node 26.15.1 (por decisão do responsável; `engines` e CI continuam em Node 24, sem validação da F2 nessa linha) e pnpm 11.25.0: install congelado, prisma validate, generate, typecheck, lint, format, check.mjs, check:deps, test (12), test:integration (PostgreSQL 17, banco limpo e upgrade sobre F1), build, smoke, git diff --check e Gitleaks em backend/src e backend/tests sem achados.
 - Audit — override `mysql2: ^3.25.0` (resolvido em 3.27.0; GHSA-f763-mv98-7rv9, transitiva da CLI do Prisma). Depois dele: install congelado, `audit --audit-level high` (só 3 moderadas), validate, generate, typecheck, lint, format, check:deps, test (12), integração (28), build e smoke passaram com Node 26.15.1.
 - Backend • F0 concluída em `6b9974d` (`main`). [GitHub Actions — Backend F0](https://github.com/Ioshuasl/eyvo/actions/runs/49145245283) aprovado no mesmo SHA. F1 iniciada sob `docs/Implementation/Eyvo-F1.md`.
@@ -14,9 +14,11 @@
 - Ambiente de IA auditado em 13/12/2026 (Claude Code 2.1.345, app desktop). 7 agentes e 5 skills reconhecidos; rules de backend carregam só ao tocar backend/. A auditoria antecedeu a F0.
 - Verificação neste checkout (Windows, Node 24.24.0 portátil, pnpm 11.25.0) — check.mjs, install --frozen-lockfile, generate, typecheck, lint, format, check:deps, test (7), test:integration (1, Testcontainers PostgreSQL 17), build e audit passaram. Compose com API compilada: live/ready 200, 503 com banco parado, recuperação sem reiniciar. Gitleaks sem achados.
 - MCPs — Outline e canvas Doop 9LD_nMiMnU lidos via conectores do claude.ai. Os servidores do .mcp.json aguardam aprovação e OAuth (abrir claude na raiz e usar /mcp). Canvas sem frames ready_for_dev.
-- Git — branch main, origin github.com/Ioshuasl/eyvo, hooks em .githooks contra atribuição de IA (testados em repositório descartável). Commit inicial com a configuração completa.
-- Pendências — atualizar o claude do terminal (2.1.50); configurar Doop no Codex; validar /memory e Codex na prática.
-- Limites — encerramento por SIGTERM não exercitado neste Windows. Quatro alertas moderados no audit. A máquina tem Node 22 e pnpm 9.15 globais; o backend exige Node 24.14+ e pnpm 11.25.0.
+- OpenCode 2.5.1 • Configuração local em `opencode.jsonc` e `.opencode/`. API do Eyvo confirmou 7 subagentes, 5 comandos, 6 skills compartilhadas e os dois MCPs em `needs_auth`. Uma sessão nova recebeu `AGENTS.md` e `STATE.md` antes da primeira leitura; regras de backend sob demanda. `check.mjs` passou (8 fontes). Testes sintéticos confirmaram bloqueio de `.env.*`, `.key` e acesso externo, arquiteto sem shell/edição e escopo de escrita do agente de qualidade.
+- Git — `core.hooksPath=.githooks`. `commit-msg` agora falha se a mensagem não puder ser lida. Casos permitidos e bloqueados de `commit-msg` e `pre-push` passaram em Git descartável.
+- Runtime do terminal — Node 22.20.0, pnpm 9.15.0 e Corepack 0.34.0. `fnm`, `nvm` e Volta não encontrados nos comandos ou locais consultados. Usar Node 24.14+ na linha 24 em terminal isolado com pnpm 11.25.0; nenhuma instalação global alterada.
+- Pendências — autenticar Outline e Doop em `/mcps` no OpenCode Desktop e conferir o catálogo real; todas as ações dos dois MCPs seguem bloqueadas. Atualizar o Claude do terminal (2.1.50), configurar Doop no Codex e validar `/memory` e Codex continuam pendências anteriores. SIGTERM não exercitado neste Windows; quatro alertas moderados no audit anterior.
+- Próximo passo de ferramentas — liberar apenas ferramentas de leitura confirmadas, por nome exato, e validar `/eyvo-context` com o documento 11 e o canvas Eyvo.
 
 ## Frontend e mobile
 
