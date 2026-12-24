@@ -16,6 +16,7 @@ const [postgres, redis] = await Promise.all([
   new RedisContainer("redis:7-alpine").start(),
 ]);
 const children = [];
+let redisStopped = false;
 let subscriber;
 
 async function freePort() {
@@ -118,11 +119,29 @@ try {
     if (process.platform !== "win32") assert.equal(code, 0);
   }
   for (const child of children) assert(!child.output.includes(secret));
+
+  // F3.1-T43: the compiled worker still stops when Redis goes away.
+  const orphan = run("dist/src/worker.js", env);
+  await until(async () => orphan.output.includes("worker started"), "worker");
+  await redis.stop();
+  redisStopped = true;
+  await delay(3000);
+  const exited = once(orphan, "exit");
+  orphan.kill("SIGTERM");
+  const stopped = await Promise.race([
+    exited,
+    delay(20_000, null, { ref: false }),
+  ]);
+  assert(stopped, "worker did not stop with Redis unavailable");
+  if (process.platform !== "win32") {
+    assert.equal(stopped[0], 0);
+    assert(orphan.output.includes("worker stopped"));
+  }
 } catch (error) {
   for (const child of children) process.stderr.write(child.output);
   throw error;
 } finally {
   subscriber?.disconnect();
   for (const child of children) child.kill();
-  await Promise.all([postgres.stop(), redis.stop()]);
+  await Promise.all([postgres.stop(), redisStopped || redis.stop()]);
 }

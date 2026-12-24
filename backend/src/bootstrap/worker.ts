@@ -34,6 +34,8 @@ export async function startWorker(
     retried: 0,
     failed: 0,
     skipped: 0,
+    /** Attempts whose transition was refused: ownership had moved on. */
+    stale: 0,
     errors: 0,
     redisErrors: 0,
   };

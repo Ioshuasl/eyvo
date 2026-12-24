@@ -103,7 +103,13 @@ const xdripPaths = {
             duplicate: count,
             conflict: count,
             ignored: count,
-            sensorError: count,
+            sensorError: {
+              ...count,
+              description:
+                "Entries with a special code (0 to 38), not a glucose value.",
+            },
+            specialStored: count,
+            specialDuplicate: count,
             rejected: count,
           }),
         ),

@@ -9,12 +9,28 @@ export class GlucoseDeliveryFailRepository {
   ) {}
 
   /** Terminal state, kept as the persisted dead letter queue. */
-  async execute(id: string, now: Date, errorCode: string): Promise<void> {
-    await databaseOperation(() =>
+  async execute(
+    id: string,
+    token: string,
+    now: Date,
+    errorCode: string,
+  ): Promise<boolean> {
+    const { count } = await databaseOperation(() =>
       this.db.glucoseOutboxDelivery.updateMany({
-        where: { id, status: { in: ["pending", "published"] } },
-        data: { status: "failed", failedAt: now, errorCode },
+        where: {
+          id,
+          attemptToken: token,
+          status: { in: ["pending", "published"] },
+        },
+        data: {
+          status: "failed",
+          failedAt: now,
+          errorCode,
+          attemptToken: null,
+          attemptExpiresAt: null,
+        },
       }),
     );
+    return count > 0;
   }
 }

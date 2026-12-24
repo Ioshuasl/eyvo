@@ -16,8 +16,14 @@ export class GlucoseCredentialDeleteService {
       const now = this.clock();
       await work.lockStream(actor.userId, now);
       if (!(await work.hasSource(actor.userId, sourceId))) return false;
-      if (await work.revokeCredential(actor.userId, sourceId, now)) {
-        await work.record("glucose_credential.revoked", actor, now);
+      const revoked = await work.revokeCredential(actor.userId, sourceId, now);
+      if (revoked) {
+        await work.record(
+          "glucose_credential.revoked",
+          actor,
+          { sourceId, credentialId: revoked },
+          now,
+        );
       }
       return true;
     });

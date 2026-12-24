@@ -5,6 +5,7 @@ import type { DeviceIdentity } from "../ports/glucose_credential.js";
 import type {
   GlucoseIngestTransaction,
   ImportedMeasurement,
+  ImportedSensorState,
   StoredContent,
 } from "../ports/glucose_ingest.js";
 
@@ -15,6 +16,8 @@ export type GlucoseIngestResult =
       stored: number;
       duplicate: number;
       conflict: number;
+      specialStored: number;
+      specialDuplicate: number;
     };
 
 const contentOf = (entry: { value: string; unit: string }) =>
@@ -33,15 +36,18 @@ export class GlucoseReadingIngestService {
   execute(
     device: DeviceIdentity,
     measurements: readonly ImportedMeasurement[],
+    states: readonly ImportedSensorState[],
     correlationId: string,
   ): Promise<GlucoseIngestResult> {
     const { ownerId, sourceId, credentialId } = device;
-    if (measurements.length === 0) {
+    if (measurements.length === 0 && states.length === 0) {
       return Promise.resolve({
         status: "accepted",
         stored: 0,
         duplicate: 0,
         conflict: 0,
+        specialStored: 0,
+        specialDuplicate: 0,
       });
     }
     return this.transaction(async (work) => {
@@ -116,8 +122,22 @@ export class GlucoseReadingIngestService {
           now,
         );
       }
+      // Kept apart from readings: no revision, no event, nothing overwritten.
+      const specialStored =
+        states.length > 0
+          ? await work.saveSensorStates(
+              states.map((state) => ({
+                ...state,
+                ownerId,
+                sourceId,
+                receivedAt: now,
+              })),
+            )
+          : 0;
       return {
         status: "accepted",
+        specialStored,
+        specialDuplicate: states.length - specialStored,
         stored: fresh.length,
         duplicate,
         conflict: divergent.length,

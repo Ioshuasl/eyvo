@@ -80,6 +80,8 @@ model SecurityEvent {
   sessionId String?  @map("session_id") @db.Uuid
   requestId String   @map("request_id") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  resourceId   String? @map("resource_id") @db.Uuid
+  credentialId String? @map("credential_id") @db.Uuid
 
   @@index([sessionId, createdAt])
   @@map("security_events")
@@ -96,6 +98,7 @@ model GlucoseSource {
 
   credentials GlucoseSourceCredential[]
   conflicts   GlucoseIngestConflict[]
+  sensorStates GlucoseSensorState[]
 
   @@unique([ownerId, kind, sourceKey])
   @@unique([ownerId, id])
@@ -220,6 +223,8 @@ model GlucoseOutboxDelivery {
   nextAttemptAt   DateTime           @map("next_attempt_at") @db.Timestamptz(3)
   leaseToken      String?            @map("lease_token") @db.Uuid
   leaseUntil      DateTime?          @map("lease_until") @db.Timestamptz(3)
+  attemptToken     String?   @map("attempt_token") @db.Uuid
+  attemptExpiresAt DateTime? @map("attempt_expires_at") @db.Timestamptz(3)
   publishedAt     DateTime?          @map("published_at") @db.Timestamptz(3)
   processedAt     DateTime?          @map("processed_at") @db.Timestamptz(3)
   failedAt        DateTime?          @map("failed_at") @db.Timestamptz(3)
@@ -230,4 +235,22 @@ model GlucoseOutboxDelivery {
   @@unique([eventId, consumer])
   @@index([status, nextAttemptAt])
   @@map("glucose_outbox_deliveries")
+}
+
+model GlucoseSensorState {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId        String        @map("owner_id") @db.Uuid
+  sourceId       String        @map("source_id") @db.Uuid
+  externalId     String        @map("external_id") @db.VarChar(128)
+  measuredAt     DateTime      @map("measured_at") @db.Timestamptz(3)
+  code           Int
+  classification String        @db.VarChar(16)
+  device         String?       @db.VarChar(128)
+  trend          String?       @db.VarChar(32)
+  receivedAt     DateTime      @map("received_at") @db.Timestamptz(3)
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  source         GlucoseSource @relation(fields: [ownerId, sourceId], references: [ownerId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([sourceId, externalId, code])
+  @@map("glucose_sensor_states")
 }

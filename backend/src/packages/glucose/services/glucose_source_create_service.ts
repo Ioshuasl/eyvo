@@ -31,8 +31,19 @@ export class GlucoseSourceCreateService {
         return { status: "limit_reached" };
       }
       const id = await work.createSource(actor.userId, now);
-      await work.createCredential(actor.userId, id, tokenHash, now);
-      await work.record("glucose_credential.issued", actor, now);
+      await work.record("glucose_source.created", actor, { sourceId: id }, now);
+      const credentialId = await work.createCredential(
+        actor.userId,
+        id,
+        tokenHash,
+        now,
+      );
+      await work.record(
+        "glucose_credential.issued",
+        actor,
+        { sourceId: id, credentialId },
+        now,
+      );
       return { status: "created", id, createdAt: now, secret };
     });
   }

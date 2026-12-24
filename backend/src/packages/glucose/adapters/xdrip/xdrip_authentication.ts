@@ -1,13 +1,19 @@
 import type { RequestHandler } from "express";
 import { HttpProblem } from "../../../../infra/http/responses/http_problem.js";
 import type { Clock } from "../../../../shared/types/clock.js";
-import { FixedWindowLimit } from "../../../../shared/utils/fixed_window_limit.js";
-import type { DeviceIdentity } from "../../ports/glucose_credential.js";
+import type {
+  CredentialSecrets,
+  DeviceIdentity,
+} from "../../ports/glucose_credential.js";
+import { XdripAdmission } from "./xdrip_admission.js";
+import type { XdripLimits } from "./xdrip_limits.js";
 
 const tooMany = (seconds: number) =>
   new HttpProblem(429, "TOO_MANY_REQUESTS", "Too Many Requests", {
     "Retry-After": String(seconds),
   });
+const unauthenticated = () =>
+  new HttpProblem(401, "UNAUTHENTICATED", "Authentication required");
 
 /**
  * Authenticates the "api-secret" header. It runs before the body is read, and
@@ -15,23 +21,37 @@ const tooMany = (seconds: number) =>
  */
 export function xdripAuthentication(
   authenticate: (header: string) => Promise<DeviceIdentity | null>,
-  limits: { requests: number; failures: number },
+  secrets: Pick<CredentialSecrets, "digest">,
+  limits: XdripLimits,
   clock: Clock,
 ): RequestHandler {
-  const failures = new FixedWindowLimit(limits.failures, 15 * 60_000);
-  const requests = new FixedWindowLimit(limits.requests, 60_000);
+  const admission = new XdripAdmission(limits);
   return async (req, res, next) => {
+    const header = req.get("api-secret") ?? "";
+    // A header without the protocol's shape costs no lookup and no counter.
+    const digest = secrets.digest(header);
+    if (!digest) throw unauthenticated();
+    // Only the socket address: forwarded headers are not trusted.
     const address = req.socket.remoteAddress ?? "unknown";
     const now = clock().getTime();
-    const device = await authenticate(req.get("api-secret") ?? "");
-    if (!device) {
-      // Only failures are throttled: behind a proxy or NAT the address is
-      // shared, and it must not lock a valid credential out.
-      const blocked = failures.consume(address, now);
-      if (blocked) throw tooMany(blocked);
-      throw new HttpProblem(401, "UNAUTHENTICATED", "Authentication required");
+    const attempt = admission.admit(
+      Buffer.from(digest).toString("hex"),
+      address,
+      now,
+    );
+    if (attempt.status === "refused") throw tooMany(attempt.retryAfter);
+    let device: DeviceIdentity | null;
+    try {
+      device = await authenticate(header);
+    } catch (error) {
+      attempt.abort();
+      throw error;
     }
-    const wait = requests.consume(device.sourceId, now);
+    if (!device) {
+      if (attempt.reject()) throw tooMany(60);
+      throw unauthenticated();
+    }
+    const wait = attempt.succeed(device.sourceId);
     if (wait) throw tooMany(wait);
     res.locals.device = device;
     next();

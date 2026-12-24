@@ -21,8 +21,8 @@ test("F3-T07/T08/T35: maps a documented xDrip entry without converting it", () =
         trend: "FortyFiveUp",
       },
     ],
+    states: [],
     ignored: 0,
-    sensorError: 0,
     rejected: 0,
   });
 });
@@ -38,7 +38,7 @@ test("F3-T18: keeps extreme values and separates sensor error markers", () => {
     "400",
     "1500",
   ]);
-  expect(adapted.sensorError).toBe(3);
+  expect(adapted.states.map((state) => state.code)).toEqual([38, 5, 0]);
   expect(adapted.rejected).toBe(0);
 });
 
@@ -79,4 +79,29 @@ test("accepts the SHA-1 header xDrip computes and stores only its SHA-256", () =
   expect(credentialSecrets.digest(header.toUpperCase())).toEqual(tokenHash);
   expect(credentialSecrets.digest(secret)).toBeNull();
   expect(credentialSecrets.digest("")).toBeNull();
+});
+
+test("F3.1-T02/T03/T04: keeps special codes as received, without a meaning", () => {
+  const adapted = adaptEntries([
+    { ...sgvEntry(instant, 38), device: "xDrip-GluPro G7\u0000\n" },
+    { ...sgvEntry(instant + 1, 12), device: 7 },
+    { ...sgvEntry(instant + 2, 0), device: "x".repeat(500) },
+  ]);
+  expect(adapted.measurements).toEqual([]);
+  expect(adapted.states[0]).toEqual({
+    externalId: `sgv:${instant}`,
+    measuredAt: new Date(instant),
+    code: 38,
+    classification: "ambiguous",
+    device: "xDrip-GluPro G7",
+    trend: "Flat",
+  });
+  expect(
+    adapted.states.slice(1).map((state) => [state.code, state.classification]),
+  ).toEqual([
+    [12, "undetermined"],
+    [0, "undetermined"],
+  ]);
+  expect(adapted.states[1]?.device).toBeNull();
+  expect(adapted.states[2]?.device).toHaveLength(128);
 });

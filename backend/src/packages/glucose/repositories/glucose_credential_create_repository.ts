@@ -10,10 +10,11 @@ export class GlucoseCredentialCreateRepository {
     sourceId: string,
     tokenHash: Uint8Array<ArrayBuffer>,
     now: Date,
-  ): Promise<void> {
-    await this.db.glucoseSourceCredential.create({
+  ): Promise<string> {
+    const { id } = await this.db.glucoseSourceCredential.create({
       data: { ownerId, sourceId, tokenHash, createdAt: now },
       select: { id: true },
     });
+    return id;
   }
 }

@@ -51,7 +51,9 @@ Crie uma fonte com `POST /api/v1/glucose/sources` (o segredo aparece uma vez) e 
 
 O processamento assíncrono é um processo separado: `docker compose up -d --wait` sobe PostgreSQL e Redis, e `pnpm start:worker` roda o dispatcher e o worker. Entregas com falha permanente voltam com `node --env-file=.env dist/src/worker.js --requeue-failed`.
 
-Contratos, recuperação de falhas e limitações: [`docs/Implementation/Eyvo-F3.md`](../docs/Implementation/Eyvo-F3.md). Carga experimental: `pnpm build` e `node tests/load/run.mjs` (requer Docker).
+Códigos especiais do sensor (0 a 38) são guardados à parte e não aparecem no histórico. Os limites da rota de upload usam `EYVO_XDRIP_REQUEST_LIMIT`, `EYVO_XDRIP_FAILURE_LIMIT`, `EYVO_XDRIP_PROBE_LIMIT` e `EYVO_XDRIP_UNKNOWN_LIMIT`, em memória e por instância.
+
+Contratos, recuperação de falhas e limitações: [`docs/Implementation/Eyvo-F3.md`](../docs/Implementation/Eyvo-F3.md) e [`Eyvo-F3.1.md`](../docs/Implementation/Eyvo-F3.1.md). Carga experimental: `pnpm build` e `node tests/load/run.mjs` (requer Docker).
 
 ## Verificação
 

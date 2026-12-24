@@ -12,7 +12,15 @@ export interface SourceActor extends AuthenticatedSubject {
 }
 
 export type CredentialEvent =
-  "glucose_credential.issued" | "glucose_credential.revoked";
+  | "glucose_source.created"
+  | "glucose_credential.issued"
+  | "glucose_credential.revoked";
+
+/** What an audited operation affected. */
+export interface CredentialResource {
+  readonly sourceId: string;
+  readonly credentialId?: string;
+}
 
 export interface GlucoseSourceWork {
   /** Serializes credential changes with the owner's ingestion. */
@@ -25,13 +33,19 @@ export interface GlucoseSourceWork {
     sourceId: string,
     tokenHash: Uint8Array<ArrayBuffer>,
     now: Date,
-  ): Promise<void>;
+  ): Promise<string>;
+  /** The id of the revoked credential, or null when none was active. */
   revokeCredential(
     ownerId: string,
     sourceId: string,
     now: Date,
-  ): Promise<boolean>;
-  record(event: CredentialEvent, actor: SourceActor, now: Date): Promise<void>;
+  ): Promise<string | null>;
+  record(
+    event: CredentialEvent,
+    actor: SourceActor,
+    resource: CredentialResource,
+    now: Date,
+  ): Promise<void>;
 }
 
 export type GlucoseSourceTransaction = <T>(

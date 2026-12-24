@@ -32,7 +32,10 @@ export interface IngestReport {
   readonly duplicate: number;
   readonly conflict: number;
   readonly ignored: number;
+  /** Entries with a special code (0 to 38); the name is kept from F3. */
   readonly sensorError: number;
+  readonly specialStored: number;
+  readonly specialDuplicate: number;
   readonly rejected: number;
 }
 
@@ -68,10 +71,11 @@ export class GlucoseController {
     const startedAt = performance.now();
     const device: DeviceIdentity = res.locals.device;
     const requestId = String(res.locals.requestId);
-    const { measurements, ...skipped } = adaptEntries(entries);
+    const { measurements, states, ignored, rejected } = adaptEntries(entries);
     const result = await this.services.ingest.execute(
       device,
       measurements,
+      states,
       requestId,
     );
     if (result.status === "revoked") {
@@ -82,7 +86,11 @@ export class GlucoseController {
       stored: result.stored,
       duplicate: result.duplicate,
       conflict: result.conflict,
-      ...skipped,
+      ignored,
+      sensorError: states.length,
+      specialStored: result.specialStored,
+      specialDuplicate: result.specialDuplicate,
+      rejected,
     };
     this.report({
       ...report,

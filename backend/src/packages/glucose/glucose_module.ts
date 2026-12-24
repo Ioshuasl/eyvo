@@ -33,6 +33,7 @@ import { GlucoseCredentialFindRepository } from "./repositories/glucose_credenti
 import { GlucoseCredentialShowRepository } from "./repositories/glucose_credential_show_repository.js";
 import { GlucoseDeliveryBeginRepository } from "./repositories/glucose_delivery_begin_repository.js";
 import { GlucoseDeliveryCompleteRepository } from "./repositories/glucose_delivery_complete_repository.js";
+import { GlucoseDeliveryExhaustRepository } from "./repositories/glucose_delivery_exhaust_repository.js";
 import { GlucoseDeliveryFailRepository } from "./repositories/glucose_delivery_fail_repository.js";
 import { GlucoseDeliveryRequeueRepository } from "./repositories/glucose_delivery_requeue_repository.js";
 import { GlucoseDeliveryRetryRepository } from "./repositories/glucose_delivery_retry_repository.js";
@@ -50,6 +51,7 @@ import { GlucoseReadingImportRepository } from "./repositories/glucose_reading_i
 import { GlucoseReadingIndexRepository } from "./repositories/glucose_reading_index_repository.js";
 import { GlucoseReadingMatchRepository } from "./repositories/glucose_reading_match_repository.js";
 import { GlucoseReadingShowRepository } from "./repositories/glucose_reading_show_repository.js";
+import { GlucoseSensorStateCreateRepository } from "./repositories/glucose_sensor_state_create_repository.js";
 import { GlucoseSourceCreateRepository } from "./repositories/glucose_source_create_repository.js";
 import { GlucoseSourceEnsureRepository } from "./repositories/glucose_source_ensure_repository.js";
 import { GlucoseSourceIndexRepository } from "./repositories/glucose_source_index_repository.js";
@@ -104,6 +106,7 @@ export function createGlucoseIngestPorts(
   const advance = new GlucoseStreamAdvanceRepository(db);
   const readings = new GlucoseReadingImportRepository(db);
   const conflicts = new GlucoseConflictCreateRepository(db);
+  const states = new GlucoseSensorStateCreateRepository(db);
   const events = new GlucoseEventCreateRepository(db);
   return {
     lockStream: (ownerId, now) => lock.execute(ownerId, now),
@@ -112,6 +115,7 @@ export function createGlucoseIngestPorts(
     advanceStream: (ownerId, count) => advance.execute(ownerId, count),
     importReadings: (list) => readings.execute(list),
     saveConflicts: (list) => conflicts.execute(list),
+    saveSensorStates: (list) => states.execute(list),
     createEvents: (list, now) => events.execute(list, now),
   };
 }
@@ -135,9 +139,13 @@ export function createGlucoseSourcePorts(
       create.execute(ownerId, sourceId, hash, now),
     revokeCredential: (ownerId, sourceId, now) =>
       revoke.execute(ownerId, sourceId, now),
-    record: (eventType, actor, createdAt) =>
+    record: (eventType, actor, resource, createdAt) =>
       audit({
         eventType,
+        resourceId: resource.sourceId,
+        ...(resource.credentialId
+          ? { credentialId: resource.credentialId }
+          : {}),
         actorId: actor.userId,
         sessionId: actor.sessionId,
         requestId: actor.requestId,
@@ -206,6 +214,7 @@ export function createGlucoseModule(
     options.authenticate,
     xdripAuthentication(
       (header) => devices.execute(header),
+      credentialSecrets,
       readXdripLimits(options.env),
       clock,
     ),
@@ -224,6 +233,7 @@ export function createGlucoseDelivery(
   const publish = new GlucoseOutboxPublishRepository(db);
   const release = new GlucoseOutboxReleaseRepository(db);
   const begin = new GlucoseDeliveryBeginRepository(db);
+  const exhaust = new GlucoseDeliveryExhaustRepository(db);
   const complete = new GlucoseDeliveryCompleteRepository(db);
   const retry = new GlucoseDeliveryRetryRepository(db);
   const fail = new GlucoseDeliveryFailRepository(db);
@@ -243,13 +253,15 @@ export function createGlucoseDelivery(
   );
   const processing = new GlucoseDeliveryProcessService(
     {
-      begin: (id, now, at) => begin.execute(id, now, at),
-      complete: (id, now) => complete.execute(id, now),
-      retry: (id, at, code) => retry.execute(id, at, code),
-      fail: (id, now, code) => fail.execute(id, now, code),
+      begin: (id, admission) => begin.execute(id, admission),
+      exhaust: (id, now, max) => exhaust.execute(id, now, max),
+      complete: (id, token, now) => complete.execute(id, token, now),
+      retry: (id, token, at, code) => retry.execute(id, token, at, code),
+      fail: (id, token, now, code) => fail.execute(id, token, now, code),
     },
     notifier,
     settings.reconcileMs,
+    settings.leaseMs,
     clock,
   );
   return {

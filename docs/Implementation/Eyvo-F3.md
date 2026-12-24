@@ -1,6 +1,6 @@
 # Eyvo • F3 — Integração xDrip+ e ingestão automatizada (RF-001)
 
-Data: 23/12/2026. Branch `feat/backend-f3`, base `81f9211` (contém a F2, `faaf4fc`). Referências: Outline 11 (F3), RF-001, documentos 03, 06, 09 e 10, ADR-003, ADR-007 e ADR-009/010. As escolhas marcadas como "locais" não são ADRs ratificados (ver `docs/memory/DECISIONS.md`).
+Data: 23/12/2026. Branch `feat/backend-f3`, commit `58f59f0`, base `81f9211` (contém a F2, `faaf4fc`). CI aprovada nesse commit, conforme o responsável ([execução](https://github.com/Ioshuasl/eyvo/actions/runs/51462943217)), incluindo o smoke no Linux com encerramento normal por SIGTERM. **A F3.1 ([`Eyvo-F3.1.md`](Eyvo-F3.1.md)) corrige quatro achados e prevalece sobre este documento no que divergir:** códigos 0–38, posse das entregas, admissão e auditoria. Referências: Outline 11 (F3), RF-001, documentos 03, 06, 09 e 10, ADR-003, ADR-007 e ADR-009/010. As escolhas marcadas como "locais" não são ADRs ratificados (ver `docs/memory/DECISIONS.md`).
 
 Somente dados sintéticos. Compatibilidade verificada por testes de contrato; **não houve validação com aparelho real**, homologação clínica nem certificação.
 
@@ -40,7 +40,7 @@ Tratamento por item:
 | Item | Resultado |
 |---|---|
 | `sgv` ≥ 39 com `date` inteiro entre 1900 e 9999 | `stored`, `duplicate` ou `conflict`; valor e instante originais, sem arredondar nem converter; unidade `mg/dL` |
-| `sgv` de 0 a 38 | `sensorError`, não armazenado |
+| `sgv` de 0 a 38 | código especial: contado em `sensorError` e, desde a F3.1, guardado fora das leituras |
 | `mbg`, `cal` e outros tipos | `ignored` |
 | Sem `date`/`sgv` válidos | `rejected` |
 
@@ -237,4 +237,4 @@ Duas revisões somente leitura (segurança; integridade e outbox). Nenhum achado
 - Sem resolução de conflitos (tela ou rota) nesta fase.
 - Deduplicação por instante em milissegundos: se o app recalcular o horário de uma medição, ela entra como nova.
 - Saída do processo do worker compilado com Redis fora não foi verificada.
-- `audit`: 3 alertas moderados. CI remoto não executado (sem commit ou push).
+- `audit`: 3 alertas moderados.

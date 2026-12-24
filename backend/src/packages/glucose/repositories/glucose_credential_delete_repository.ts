@@ -5,16 +5,20 @@ export class GlucoseCredentialDeleteRepository {
     private readonly db: Pick<DatabaseSession, "glucoseSourceCredential">,
   ) {}
 
-  /** Revokes, keeping the row. False when none was active. */
+  /** Revokes, keeping the row. Null when none was active. */
   async execute(
     ownerId: string,
     sourceId: string,
     now: Date,
-  ): Promise<boolean> {
-    const { count } = await this.db.glucoseSourceCredential.updateMany({
-      where: { ownerId, sourceId, revokedAt: null },
-      data: { revokedAt: now },
-    });
-    return count > 0;
+  ): Promise<string | null> {
+    // At most one row: the partial unique index allows one active per source.
+    const [revoked] = await this.db.glucoseSourceCredential.updateManyAndReturn(
+      {
+        where: { ownerId, sourceId, revokedAt: null },
+        data: { revokedAt: now },
+        select: { id: true },
+      },
+    );
+    return revoked?.id ?? null;
   }
 }

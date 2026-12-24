@@ -14,7 +14,8 @@ export class GlucoseDeliveryRequeueRepository {
         SET status = 'pending', attempts = 0, publish_failures = 0,
             reprocess_count = reprocess_count + 1, next_attempt_at = ${now},
             failed_at = NULL, error_code = NULL,
-            lease_token = NULL, lease_until = NULL
+            lease_token = NULL, lease_until = NULL,
+            attempt_token = NULL, attempt_expires_at = NULL
         WHERE status = 'failed'
         RETURNING event_id AS "eventId"
       `,

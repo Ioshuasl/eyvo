@@ -158,6 +158,8 @@ const counts = (over: object) => ({
   conflict: 0,
   ignored: 0,
   sensorError: 0,
+  specialStored: 0,
+  specialDuplicate: 0,
   rejected: 0,
   ...over,
 });
@@ -303,6 +305,7 @@ test("F3-T04/T05/T38: revocation and rotation keep the source identity", async (
     "glucose_credential.issued",
     "glucose_credential.issued",
     "glucose_credential.revoked",
+    "glucose_source.created",
   ]);
 });
 
@@ -472,6 +475,7 @@ test("F3-T06/T44: a bad entry does not block the valid ones", async () => {
       stored: 1,
       ignored: 2,
       sensorError: 1,
+      specialStored: 1,
       rejected: 1,
     }),
   );
@@ -659,4 +663,199 @@ test("F3-T33: the OpenAPI contract is valid and matches the responses", async ()
   expect(Object.keys(listed.body.data[0]).sort()).toEqual(
     [...schema(sources, "get", 200).items.required].sort(),
   );
+});
+
+const statesOf = (ownerId: string) =>
+  db.client.glucoseSensorState.findMany({
+    where: { ownerId },
+    orderBy: [{ measuredAt: "asc" }, { code: "asc" }],
+  });
+
+test("F3.1-T01..T05/T07/T08/T10: special codes are kept apart from readings", async () => {
+  const phone = await device();
+  const mixed = [
+    sgvEntry(T0, 120),
+    sgvEntry(T0, 38),
+    sgvEntry(T0 + 1, 12),
+    sgvEntry(T0 + 2, 39),
+  ];
+  const first = await send(phone, mixed).expect(200);
+  expect(first.body.data).toEqual(
+    counts({ received: 4, stored: 2, sensorError: 2, specialStored: 2 }),
+  );
+  const again = await send(phone, mixed).expect(200);
+  expect(again.body.data).toEqual(
+    counts({
+      received: 4,
+      duplicate: 2,
+      sensorError: 2,
+      specialDuplicate: 2,
+    }),
+  );
+  // Another code at the same instant is another occurrence, not an overwrite.
+  await send(phone, [sgvEntry(T0, 5)]).expect(200);
+  expect(await statesOf(phone.userId)).toMatchObject([
+    {
+      code: 5,
+      classification: "undetermined",
+      sourceId: phone.sourceId,
+      measuredAt: new Date(T0),
+    },
+    {
+      code: 38,
+      classification: "ambiguous",
+      externalId: `sgv:${T0}`,
+      device: "xDrip-DexcomG6",
+    },
+    { code: 12, measuredAt: new Date(T0 + 1) },
+  ]);
+  expect((await history(phone)).map((item) => item.value)).toEqual([
+    "39",
+    "120",
+  ]);
+  // Only the two readings have revisions and events.
+  await expectConsistent(phone.userId);
+});
+
+test("F3.1-T06: occurrences stay with their owner and source", async () => {
+  const phone = await device();
+  const tablet = await device(phone);
+  const stranger = await device();
+  for (const origin of [phone, tablet, stranger]) {
+    const reply = await send(origin, [sgvEntry(T0, 38)]).expect(200);
+    expect(reply.body.data.specialStored).toBe(1);
+  }
+  expect(
+    (await statesOf(phone.userId)).map((row) => row.sourceId).sort(),
+  ).toEqual([phone.sourceId, tablet.sourceId].sort());
+  expect(await statesOf(stranger.userId)).toHaveLength(1);
+});
+
+test("F3.1-T09: a failure storing a state rejects the whole batch", async () => {
+  const phone = await device();
+  await db.client.$executeRawUnsafe(`
+    CREATE FUNCTION fail_state() RETURNS trigger AS $$
+    BEGIN RAISE EXCEPTION 'synthetic failure'; END $$ LANGUAGE plpgsql
+  `);
+  await db.client.$executeRawUnsafe(`
+    CREATE TRIGGER fail_state BEFORE INSERT ON glucose_sensor_states
+    FOR EACH ROW EXECUTE FUNCTION fail_state()
+  `);
+  const mixed = [sgvEntry(T0, 120), sgvEntry(T0 + 1, 38)];
+  try {
+    await send(phone, mixed).expect(500);
+    expect(await stored(phone.userId)).toBe(0);
+    expect(await statesOf(phone.userId)).toEqual([]);
+  } finally {
+    await db.client.$executeRawUnsafe(
+      "DROP TRIGGER fail_state ON glucose_sensor_states",
+    );
+    await db.client.$executeRawUnsafe("DROP FUNCTION fail_state");
+  }
+  await send(phone, mixed).expect(200);
+  await expectConsistent(phone.userId);
+});
+
+const auditOf = (actorId: string) =>
+  db.client.securityEvent.findMany({
+    where: { actorId, eventType: { startsWith: "glucose_" } },
+    orderBy: [{ createdAt: "asc" }, { eventType: "asc" }],
+  });
+
+test("F3.1-T33..T37: the audit names the source and credential affected", async () => {
+  const owner = await account();
+  const phone = await device(owner);
+  const tablet = await device(owner);
+  const credentialsOf = async (sourceId: string) =>
+    (
+      await db.client.glucoseSourceCredential.findMany({
+        where: { sourceId },
+        orderBy: [{ revokedAt: "asc" }],
+      })
+    ).map((row) => row.id);
+  const [original = ""] = await credentialsOf(phone.sourceId);
+  const rotated = await api
+    .post(`${sources}/${phone.sourceId}/credential`)
+    .set("Authorization", bearer(owner))
+    .expect(201);
+  await api
+    .delete(`${sources}/${phone.sourceId}/credential`)
+    .set("Authorization", bearer(owner))
+    .expect(204);
+  const [, replacement = ""] = await credentialsOf(phone.sourceId);
+  const [other = ""] = await credentialsOf(tablet.sourceId);
+  const audit = await auditOf(owner.userId);
+  const trail = audit.map((row) =>
+    [row.eventType, row.resourceId, row.credentialId].join(" "),
+  );
+  expect(trail.sort()).toEqual(
+    [
+      `glucose_source.created ${phone.sourceId} `,
+      `glucose_credential.issued ${phone.sourceId} ${original}`,
+      `glucose_source.created ${tablet.sourceId} `,
+      `glucose_credential.issued ${tablet.sourceId} ${other}`,
+      `glucose_credential.revoked ${phone.sourceId} ${original}`,
+      `glucose_credential.issued ${phone.sourceId} ${replacement}`,
+      `glucose_credential.revoked ${phone.sourceId} ${replacement}`,
+    ].sort(),
+  );
+  expect(audit.every((row) => row.sessionId && row.requestId)).toBe(true);
+
+  const secret = String(rotated.body.data.secret);
+  const text = JSON.stringify(audit);
+  for (const material of [
+    phone.secret,
+    phone.header,
+    secret,
+    headerOf(secret),
+  ]) {
+    expect(text).not.toContain(material);
+    expect(text).not.toContain(
+      createHash("sha256").update(material).digest("hex"),
+    );
+  }
+
+  // Another person cannot act on the source, and leaves no success behind.
+  const intruder = await account();
+  await api
+    .post(`${sources}/${tablet.sourceId}/credential`)
+    .set("Authorization", bearer(intruder))
+    .expect(404);
+  await api
+    .delete(`${sources}/${tablet.sourceId}/credential`)
+    .set("Authorization", bearer(intruder))
+    .expect(404);
+  expect(await auditOf(intruder.userId)).toEqual([]);
+});
+
+test("F3.1-T38: without its audit record the credential change does not happen", async () => {
+  const owner = await account();
+  const phone = await device(owner);
+  await db.client.$executeRawUnsafe(`
+    CREATE FUNCTION fail_audit() RETURNS trigger AS $$
+    BEGIN RAISE EXCEPTION 'synthetic failure'; END $$ LANGUAGE plpgsql
+  `);
+  await db.client.$executeRawUnsafe(`
+    CREATE TRIGGER fail_audit BEFORE INSERT ON security_events
+    FOR EACH ROW WHEN (NEW.event_type = 'glucose_credential.issued')
+    EXECUTE FUNCTION fail_audit()
+  `);
+  const before = await auditOf(owner.userId);
+  try {
+    await api.post(sources).set("Authorization", bearer(owner)).expect(500);
+    await api
+      .post(`${sources}/${phone.sourceId}/credential`)
+      .set("Authorization", bearer(owner))
+      .expect(500);
+  } finally {
+    await db.client.$executeRawUnsafe(
+      "DROP TRIGGER fail_audit ON security_events",
+    );
+    await db.client.$executeRawUnsafe("DROP FUNCTION fail_audit");
+  }
+  expect(await auditOf(owner.userId)).toEqual(before);
+  expect(
+    await db.client.glucoseSource.count({ where: { ownerId: owner.userId } }),
+  ).toBe(1);
+  await send(phone, []).expect(200);
 });

@@ -49,16 +49,40 @@ export interface DeliveryQueue {
   publish(ids: readonly string[]): Promise<void>;
 }
 
+/** Ownership of one processing attempt, checked by every later transition. */
+export interface AttemptAdmission {
+  readonly token: string;
+  readonly now: Date;
+  readonly expiresAt: Date;
+  readonly reconcileAt: Date;
+  readonly maxAttempts: number;
+}
+
 export interface DeliveryStore {
-  /** Counts an attempt. Null when the delivery already has a final state. */
+  /**
+   * Admits and counts one attempt. Null when the delivery is final, owned by a
+   * live attempt, waiting for its backoff or out of attempts.
+   */
   begin(
     id: string,
-    now: Date,
-    reconcileAt: Date,
+    admission: AttemptAdmission,
   ): Promise<StartedDelivery | null>;
-  complete(id: string, now: Date): Promise<void>;
-  retry(id: string, retryAt: Date, errorCode: string): Promise<void>;
-  fail(id: string, now: Date, errorCode: string): Promise<void>;
+  /** Fails an abandoned delivery that has no attempts left. */
+  exhaust(id: string, now: Date, maxAttempts: number): Promise<boolean>;
+  /** The three transitions below return false when ownership was lost. */
+  complete(id: string, token: string, now: Date): Promise<boolean>;
+  retry(
+    id: string,
+    token: string,
+    retryAt: Date,
+    errorCode: string,
+  ): Promise<boolean>;
+  fail(
+    id: string,
+    token: string,
+    now: Date,
+    errorCode: string,
+  ): Promise<boolean>;
 }
 
 export interface ChangeNotification {

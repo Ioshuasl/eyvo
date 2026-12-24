@@ -121,6 +121,7 @@ async function ingest(size: number) {
       unit: "mg/dL" as const,
       trend: null,
     })),
+    [],
     randomUUID(),
   );
   return owner.id;
@@ -385,6 +386,156 @@ test("shuts down while Redis is unreachable", async () => {
   await instance.shutdown();
   expect(await statuses()).toEqual(["pending"]);
 }, 30_000);
+
+/** A notifier that holds each call until the test releases it. */
+function gated() {
+  const calls: { release(): void; break(): void }[] = [];
+  const notifier: ChangeNotifier = {
+    notify: () =>
+      new Promise<void>((release, reject) => {
+        calls.push({ release, break: () => reject(new Error("synthetic")) });
+      }),
+  };
+  return { calls, notifier };
+}
+
+/** One published delivery and an attempt that stopped inside its effect. */
+async function stuckAttempt() {
+  await ingest(1);
+  const queue = recording();
+  const gate = gated();
+  const delivery = parts(queue, gate.notifier);
+  await delivery.dispatch();
+  const [id = ""] = queue.ids;
+  const attempt = delivery.process(id);
+  await until(() => gate.calls.length === 1);
+  return { id, queue, gate, delivery, attempt };
+}
+
+const row = async () => (await deliveries())[0];
+
+test("F3.1-T11/T12/T18: only one of two consumers owns the delivery", async () => {
+  await ingest(1);
+  const queue = recording();
+  const gate = gated();
+  const delivery = parts(queue, gate.notifier);
+  await delivery.dispatch();
+  const [id = ""] = queue.ids;
+  const both = [delivery.process(id), delivery.process(id)];
+  await until(() => gate.calls.length === 1);
+  expect(await Promise.race(both)).toBe("skipped");
+  gate.calls[0]?.release();
+  expect((await Promise.all(both)).sort()).toEqual(["processed", "skipped"]);
+  expect(await row()).toMatchObject({ attempts: 1, attemptToken: null });
+  expect(gate.calls).toHaveLength(1);
+});
+
+for (const [name, finish] of [
+  ["T13 conclude", "release"],
+  ["T14 reschedule", "break"],
+] as const) {
+  test(`F3.1-${name}: a superseded attempt changes nothing`, async () => {
+    const old = await stuckAttempt();
+    time += 60_000;
+    const current = old.delivery.process(old.id);
+    await until(() => old.gate.calls.length === 2);
+    const owned = await row();
+    old.gate.calls[0]?.[finish]();
+    expect(await old.attempt).toBe("stale");
+    expect(await row()).toEqual(owned);
+    old.gate.calls[1]?.release();
+    expect(await current).toBe("processed");
+  });
+}
+
+test("F3.1-T15: a superseded attempt cannot fail the delivery", async () => {
+  await ingest(1);
+  // Its fifth and last attempt, so that breaking it would be terminal.
+  await db.client.glucoseOutboxDelivery.updateMany({ data: { attempts: 4 } });
+  const queue = recording();
+  const gate = gated();
+  const delivery = parts(queue, gate.notifier);
+  await delivery.dispatch();
+  const [id = ""] = queue.ids;
+  const attempt = delivery.process(id);
+  await until(() => gate.calls.length === 1);
+  // Ownership moves to someone else while this attempt is inside its effect.
+  await db.client.glucoseOutboxDelivery.updateMany({
+    data: { attemptToken: randomUUID() },
+  });
+  const owned = await row();
+  gate.calls[0]?.break();
+  expect(await attempt).toBe("stale");
+  expect(await row()).toEqual(owned);
+});
+
+test("F3.1-T16/T17: an abandoned attempt is recovered after its lease", async () => {
+  const crashed = await stuckAttempt();
+  // The process dies here: nothing else is written by this attempt.
+  const next = parts(crashed.queue);
+  expect(await next.process(crashed.id)).toBe("skipped");
+  time += 60_000;
+  expect((await next.dispatch()).count).toBe(1);
+  expect(await next.process(crashed.id)).toBe("processed");
+  expect(await row()).toMatchObject({ attempts: 2 });
+  crashed.gate.calls[0]?.break();
+  expect(await crashed.attempt).toBe("stale");
+  expect(await row()).toMatchObject({ status: "processed", errorCode: null });
+});
+
+test("F3.1-T20: abandoned attempts never pass the limit of five", async () => {
+  await ingest(1);
+  const queue = recording();
+  const gate = gated();
+  const delivery = parts(queue, gate.notifier);
+  await delivery.dispatch();
+  const [id = ""] = queue.ids;
+  const abandoned = [];
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    abandoned.push(delivery.process(id));
+    await until(() => gate.calls.length === attempt);
+    // Refused executions do not consume attempts.
+    expect(await delivery.process(id)).toBe("skipped");
+    time += 60_000;
+  }
+  expect(await delivery.process(id)).toBe("failed");
+  expect(await delivery.process(id)).toBe("skipped");
+  expect(await row()).toMatchObject({
+    status: "failed",
+    attempts: 5,
+    errorCode: "ATTEMPTS_EXHAUSTED",
+  });
+  expect(gate.calls).toHaveLength(5);
+  for (const call of gate.calls) call.release();
+  expect(await Promise.all(abandoned)).toEqual(Array(5).fill("stale"));
+  expect(await row()).toMatchObject({ status: "failed" });
+});
+
+test("F3.1-T21: manual reprocessing invalidates the earlier attempt", async () => {
+  const old = await stuckAttempt();
+  await db.client.glucoseOutboxDelivery.updateMany({
+    data: { status: "failed", failedAt: clock() },
+  });
+  await requeueFailed(
+    { DATABASE_URL: url, REDIS_URL: "redis://127.0.0.1:1" },
+    logger(),
+  );
+  old.gate.calls[0]?.release();
+  expect(await old.attempt).toBe("stale");
+  expect(await row()).toMatchObject({ status: "pending", attempts: 0 });
+});
+
+test("F3.1-T23: a late consumer cannot reopen a processed delivery", async () => {
+  const old = await stuckAttempt();
+  time += 60_000;
+  const next = parts(old.queue);
+  expect(await next.process(old.id)).toBe("processed");
+  const done = await row();
+  old.gate.calls[0]?.break();
+  expect(await old.attempt).toBe("stale");
+  expect(await next.process(old.id)).toBe("skipped");
+  expect(await row()).toEqual(done);
+});
 
 test("purges only processed events past the retention", async () => {
   await ingest(3);

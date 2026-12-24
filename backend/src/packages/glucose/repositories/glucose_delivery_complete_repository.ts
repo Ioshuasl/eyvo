@@ -8,13 +8,24 @@ export class GlucoseDeliveryCompleteRepository {
     private readonly db: Pick<DatabaseSession, "glucoseOutboxDelivery">,
   ) {}
 
-  /** The receipt. Only the first completion is kept. */
-  async execute(id: string, now: Date): Promise<void> {
-    await databaseOperation(() =>
+  /** The receipt, written only by the attempt that still owns the delivery. */
+  async execute(id: string, token: string, now: Date): Promise<boolean> {
+    const { count } = await databaseOperation(() =>
       this.db.glucoseOutboxDelivery.updateMany({
-        where: { id, status: { in: ["pending", "published"] } },
-        data: { status: "processed", processedAt: now, errorCode: null },
+        where: {
+          id,
+          attemptToken: token,
+          status: { in: ["pending", "published"] },
+        },
+        data: {
+          status: "processed",
+          processedAt: now,
+          errorCode: null,
+          attemptToken: null,
+          attemptExpiresAt: null,
+        },
       }),
     );
+    return count > 0;
   }
 }

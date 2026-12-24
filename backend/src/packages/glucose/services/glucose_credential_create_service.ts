@@ -40,11 +40,27 @@ export class GlucoseCredentialCreateService {
       ) {
         return { status: "limit_reached" };
       }
-      if (await work.revokeCredential(actor.userId, sourceId, now)) {
-        await work.record("glucose_credential.revoked", actor, now);
+      const revoked = await work.revokeCredential(actor.userId, sourceId, now);
+      if (revoked) {
+        await work.record(
+          "glucose_credential.revoked",
+          actor,
+          { sourceId, credentialId: revoked },
+          now,
+        );
       }
-      await work.createCredential(actor.userId, sourceId, tokenHash, now);
-      await work.record("glucose_credential.issued", actor, now);
+      const credentialId = await work.createCredential(
+        actor.userId,
+        sourceId,
+        tokenHash,
+        now,
+      );
+      await work.record(
+        "glucose_credential.issued",
+        actor,
+        { sourceId, credentialId },
+        now,
+      );
       return { status: "created", secret };
     });
   }
