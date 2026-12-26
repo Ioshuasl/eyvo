@@ -114,7 +114,7 @@ Códigos 0–38 enviados à F3 antes desta correção foram descartados e não s
 | T40 | u "upgrades a populated F3 database" | Passou |
 | T41 | suíte completa | Passou |
 | T42 | x F3-T33, health | Passou |
-| T43 | smoke, com o Redis perdido em execução e ausente desde o início | Falhou na CI em `28e81c8`; corrigido na F3.1.1 (seção 13) |
+| T43 | smoke, com o Redis perdido em execução e ausente desde o início | Falhou na CI em `28e81c8`; passou na CI em `49408ea` (seção 13) |
 | T44 | o F3-T30/T34 e "shuts down while Redis is unreachable" | Passou |
 | T45 | x e o F3-T32/T45 | Passou |
 
@@ -206,4 +206,4 @@ Uma primeira tentativa, que só impedia a reconexão durante o encerramento, fal
 - Um job retirado da fila no instante entre a pausa e o fechamento fica `active` no Redis até a verificação de jobs parados; a entrega continua no PostgreSQL e é recuperada pelo lease.
 - Um job que passe de 5 s no encerramento é abandonado, como antes.
 - O comportamento depende do BullMQ; revisar o smoke ao atualizá-lo.
-- A CI do GitHub ainda não rodou para esta correção.
+- [CI aprovada em `49408ea`](https://github.com/Ioshuasl/eyvo/actions/runs/52015734223), com todas as etapas, inclusive o smoke.
