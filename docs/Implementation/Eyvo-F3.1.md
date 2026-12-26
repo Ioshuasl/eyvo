@@ -114,7 +114,7 @@ Códigos 0–38 enviados à F3 antes desta correção foram descartados e não s
 | T40 | u "upgrades a populated F3 database" | Passou |
 | T41 | suíte completa | Passou |
 | T42 | x F3-T33, health | Passou |
-| T43 | smoke; execução manual em contêiner Linux: saída 0 em 13 s com o Redis derrubado | Passou no Linux; o smoke na CI ainda não rodou |
+| T43 | smoke, com o Redis perdido em execução e ausente desde o início | Falhou na CI em `28e81c8`; corrigido na F3.1.1 (seção 13) |
 | T44 | o F3-T30/T34 e "shuts down while Redis is unreachable" | Passou |
 | T45 | x e o F3-T32/T45 | Passou |
 
@@ -169,3 +169,41 @@ Duas revisões somente leitura (integridade e concorrência; segurança e arquit
 - Sem validação com aparelho real; TLS e proxy confiável continuam pendentes antes de qualquer deploy.
 - Carga a repetir em ambiente controlado.
 - Resultado da CI destas mudanças ainda não conferido.
+
+## 13. F3.1.1 — Encerramento do worker sem Redis
+
+### 13.1 Falha
+
+A [CI em `28e81c8`](https://github.com/Ioshuasl/eyvo/actions/runs/51473459960) falhou no smoke: o worker registrava `worker stopped` e o processo não saía em 20 s. Reproduzido em contêiner Linux (Node 24.24.0) em 4 de 4 execuções. A execução manual anterior que passou em 13 s foi um caso favorável de uma falha intermitente, e não bastava como evidência.
+
+### 13.2 Causa raiz
+
+Sem Redis, o `worker.close()` do BullMQ 6.9.0 pode nunca terminar: ele espera o laço de busca de jobs antes de parar o gerenciador de locks. O prazo da F3 abandonava a espera e chamava `worker.disconnect()`, o que resolvia a nossa Promise, mas deixava vivos:
+
+- o timer de renovação de locks, que se reagenda a cada 7,5 s;
+- em parte das execuções, o timer de reconexão da conexão bloqueante, uma cópia da conexão que o BullMQ cria e o código não fechava.
+
+Os dois aparecem rastreados por `async_hooks` no processo parado. PostgreSQL e o publisher do aviso não participam: não sobrava socket deles.
+
+Quanto ao laço não terminar: a leitura do ioredis indica que comandos em voo, guardados para reenvio, não são rejeitados quando a conexão é encerrada durante a reconexão. Isto é interpretação do código, não foi isolado em teste.
+
+### 13.3 Solução
+
+Em `src/infra/queue/job_queue.ts`, sem usar o encerramento gracioso do BullMQ: pausar o consumidor, esperar (até 5 s) que os jobs ativos tenham o resultado registrado no Redis e então `worker.close(true)`, que não espera o laço, para o gerenciador de locks e derruba a conexão bloqueante. Sem `process.exit`, sem aumentar prazos.
+
+Uma primeira tentativa, que só impedia a reconexão durante o encerramento, falhou em 2 de 15 execuções e foi descartada.
+
+### 13.4 Evidências
+
+- Smoke em Linux: **40 de 40** execuções, encerramento dos dois workers sem Redis entre 16 ms e 2,4 s, saída 0.
+- O smoke agora cobre também o worker iniciado sem Redis, e desconecta o próprio assinante antes de derrubar o Redis.
+- Novo teste de integração: o fechamento espera o job ativo e não deixa job `active` no Redis.
+- Windows e Linux: 29 unitários e 79 de integração, build e smoke. Windows: typecheck, lint, format, check:deps, check.mjs, git diff --check, audit (3 moderadas), Gitleaks.
+- Arquivos: `src/infra/queue/job_queue.ts`, `tests/compiled_smoke.mjs`, `tests/integration/outbox.test.ts`.
+
+### 13.5 Riscos remanescentes
+
+- Um job retirado da fila no instante entre a pausa e o fechamento fica `active` no Redis até a verificação de jobs parados; a entrega continua no PostgreSQL e é recuperada pelo lease.
+- Um job que passe de 5 s no encerramento é abandonado, como antes.
+- O comportamento depende do BullMQ; revisar o smoke ao atualizá-lo.
+- A CI do GitHub ainda não rodou para esta correção.

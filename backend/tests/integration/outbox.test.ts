@@ -7,6 +7,7 @@ import {
   RedisContainer,
   type StartedRedisContainer,
 } from "@testcontainers/redis";
+import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import { pino } from "pino";
 import {
@@ -19,7 +20,10 @@ import {
 } from "vitest";
 import { requeueFailed, startWorker } from "../../src/bootstrap/worker.js";
 import { createDatabase } from "../../src/infra/database/database.js";
-import { createJobPublisher } from "../../src/infra/queue/job_queue.js";
+import {
+  createJobConsumer,
+  createJobPublisher,
+} from "../../src/infra/queue/job_queue.js";
 import {
   createGlucoseDelivery,
   createGlucoseIngestPorts,
@@ -376,6 +380,46 @@ test("F3-T30/T34: stops cleanly and a new worker resumes the pending events", as
   await worker();
   await until(allProcessed);
   expect(heard).toHaveLength(4);
+});
+
+test("F3.1.1: closing waits for the active job and records it", async () => {
+  if (!redis) throw new Error("Redis missing");
+  const target = redis.getConnectionUrl();
+  let started = false;
+  let release = () => {};
+  const consumer = createJobConsumer(
+    target,
+    "drain",
+    prefix,
+    () =>
+      new Promise<void>((resolve) => {
+        started = true;
+        release = resolve;
+      }),
+    () => {},
+  );
+  const publisher = createJobPublisher(target, "drain", prefix, () => {});
+  const connection = new Redis(target);
+  const queue = new Queue("drain", { connection, prefix });
+  cleanups.push(async () => {
+    await queue.close();
+    connection.disconnect();
+    await publisher.close();
+  });
+  await publisher.publish(["job-1"]);
+  await until(() => started);
+  let closed = false;
+  const closing = consumer.close().then(() => (closed = true));
+  await new Promise((done) => setTimeout(done, 300));
+  expect(closed).toBe(false);
+  release();
+  await closing;
+  // Nothing is left locked in Redis, which would block a republication.
+  expect(await queue.getJobCounts("active", "waiting", "failed")).toEqual({
+    active: 0,
+    waiting: 0,
+    failed: 0,
+  });
 });
 
 test("shuts down while Redis is unreachable", async () => {

@@ -3,6 +3,7 @@ import { Redis } from "ioredis";
 import { within } from "./redis_deadline.js";
 
 const COMMAND_TIMEOUT_MS = 2000;
+const DRAIN_TIMEOUT_MS = 5000;
 
 /** Publishes jobs that carry only an opaque id, which is also the job id. */
 export function createJobPublisher(
@@ -54,21 +55,45 @@ export function createJobConsumer(
 ) {
   const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
   connection.on("error", onError);
+  // Jobs whose outcome is not yet recorded in Redis.
+  const active = new Set<string>();
+  let drained: (() => void) | undefined;
+  const settle = (job?: { id?: string }) => {
+    active.delete(job?.id ?? "");
+    if (active.size === 0) drained?.();
+  };
   const worker = new Worker<{ id: string }>(
     name,
-    (job) => handle(job.data.id),
+    (job) => {
+      active.add(job.id ?? "");
+      return handle(job.data.id);
+    },
     { connection, prefix, concurrency: 4 },
   );
   worker.on("error", onError);
+  worker.on("completed", settle);
+  worker.on("failed", settle);
   return {
     ready: () => worker.waitUntilReady(),
-    /** Drains active jobs for a bounded time, then gives up on them. */
+    /**
+     * Drains active jobs for a bounded time, then gives up on them.
+     *
+     * The graceful worker.close() must not be used: it waits for BullMQ's fetch
+     * loop, which can hang for good once Redis is lost and then leaves the lock
+     * renewal timer keeping the process alive. A forced close does not wait for
+     * that loop, so the drain happens here first.
+     */
     async close(): Promise<void> {
-      // With Redis unreachable close() never settles, and neither does a second
-      // call to it: the sockets are dropped instead.
-      await within(worker.close(), 5000).catch(() =>
-        within(worker.disconnect(), COMMAND_TIMEOUT_MS).catch(() => undefined),
-      );
+      const bounded = (run: Promise<unknown>, ms: number) =>
+        within(run, ms).catch(() => undefined);
+      await bounded(worker.pause(true), COMMAND_TIMEOUT_MS);
+      if (active.size > 0) {
+        await bounded(
+          new Promise<void>((resolve) => (drained = resolve)),
+          DRAIN_TIMEOUT_MS,
+        );
+      }
+      await bounded(worker.close(true), COMMAND_TIMEOUT_MS);
       connection.disconnect();
     },
   };
