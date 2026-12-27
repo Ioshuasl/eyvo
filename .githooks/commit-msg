@@ -1,6 +1,10 @@
 #!/bin/sh
 . "$(dirname "$0")/check-trace.sh"
-if { cat "$1"; git var GIT_AUTHOR_IDENT; git var GIT_COMMITTER_IDENT; git symbolic-ref -q --short HEAD; } | has_trace; then
+if [ "$#" -ne 1 ] || [ ! -f "$1" ] || ! message=$(cat -- "$1"); then
+  echo "commit bloqueado: não foi possível ler o arquivo da mensagem." >&2
+  exit 1
+fi
+if { printf '%s\n' "$message"; git var GIT_AUTHOR_IDENT; git var GIT_COMMITTER_IDENT; git symbolic-ref -q --short HEAD; } | has_trace; then
   echo "commit bloqueado: rastro de Claude/Anthropic na mensagem, autor, committer ou branch." >&2
   exit 1
 fi

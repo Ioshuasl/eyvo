@@ -3,9 +3,13 @@ allowBuilds:
   "@prisma/engines": false
   prisma: false
   esbuild: true
+  argon2: true
   protobufjs: false
   cpu-features: false
   ssh2: false
+  msgpackr-extract: false
 
 overrides:
   effect: 3.22.1
+  # GHSA-f763-mv98-7rv9: remover quando o Prisma exigir mysql2 >= 3.25.0.
+  mysql2: ^3.25.0

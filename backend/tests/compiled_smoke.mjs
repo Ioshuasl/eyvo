@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { PostgreSqlContainer } from "@testcontainers/postgresql";
+import { RedisContainer } from "@testcontainers/redis";
+import { Redis } from "ioredis";
+import { ephemeralKeys } from "./fixtures/ephemeral_keys.mjs";
+
+/** Runs the compiled API and worker as separate processes on real services. */
+const [postgres, redis] = await Promise.all([
+  new PostgreSqlContainer("postgres:17-alpine").start(),
+  new RedisContainer("redis:7-alpine").start(),
+]);
+const children = [];
+let redisStopped = false;
+let subscriber;
+
+async function freePort() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  server.close();
+  return port;
+}
+
+function run(script, env) {
+  const child = spawn(process.execPath, [script], {
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.output = "";
+  child.stdout.on("data", (data) => (child.output += data));
+  child.stderr.on("data", (data) => (child.output += data));
+  children.push(child);
+  return child;
+}
+
+async function until(check, label) {
+  const end = Date.now() + 30_000;
+  for (;;) {
+    if (await check().catch(() => false)) return;
+    assert(Date.now() < end, `Timed out: ${label}`);
+    await delay(100);
+  }
+}
+
+try {
+  const DATABASE_URL = postgres.getConnectionUri();
+  execFileSync(
+    process.execPath,
+    ["node_modules/prisma/build/index.js", "migrate", "deploy"],
+    { env: { ...process.env, DATABASE_URL } },
+  );
+  const port = await freePort();
+  const env = {
+    ...ephemeralKeys().env,
+    NODE_ENV: "test",
+    PORT: String(port),
+    DATABASE_URL,
+    REDIS_URL: redis.getConnectionUrl(),
+    EYVO_OUTBOX_POLL_MS: "100",
+  };
+  const announced = [];
+  subscriber = new Redis(redis.getConnectionUrl());
+  subscriber.on("message", (_channel, message) => announced.push(message));
+  await subscriber.subscribe("eyvo:glucose.changed");
+
+  const api = run("dist/src/server.js", env);
+  const worker = run("dist/src/worker.js", env);
+  const endpoint = `http://127.0.0.1:${port}/api/v1`;
+  const call = (path, options) => globalThis.fetch(endpoint + path, options);
+  await until(async () => (await call("/health/ready")).ok, "api ready");
+
+  const profile = await call("/users/me");
+  assert.equal(profile.status, 401);
+  assert.equal(profile.headers.get("www-authenticate"), "Bearer");
+  assert.equal((await profile.json()).code, "UNAUTHENTICATED");
+
+  const json = { "Content-Type": "application/json" };
+  const account = JSON.stringify({
+    email: "smoke@example.invalid",
+    password: "senha sintética longa",
+  });
+  const post = { method: "POST", headers: json, body: account };
+  assert.equal((await call("/auth/register", post)).status, 200);
+  const login = await (await call("/auth/login", post)).json();
+  const authorization = `Bearer ${login.data.accessToken}`;
+  const source = await call("/glucose/sources", {
+    method: "POST",
+    headers: { Authorization: authorization },
+  });
+  assert.equal(source.status, 201);
+  const { secret } = (await source.json()).data;
+
+  const upload = async () => {
+    const response = await call("/glucose/xdrip/v1/entries", {
+      method: "POST",
+      headers: {
+        ...json,
+        "api-secret": createHash("sha1").update(secret).digest("hex"),
+      },
+      body: JSON.stringify([
+        { type: "sgv", date: Date.now(), sgv: 123, direction: "Flat" },
+      ]),
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).data.stored, 1);
+  };
+  const terminate = async (child) => {
+    const exited = once(child, "exit");
+    child.kill("SIGTERM");
+    const [code] = await exited;
+    // Windows cannot deliver SIGTERM to a child; it terminates the process.
+    if (process.platform !== "win32") assert.equal(code, 0);
+  };
+  await upload();
+  await until(async () => announced.length === 1, "worker announcement");
+  assert.equal(JSON.parse(announced[0]).revision, "1");
+  await terminate(worker);
+
+  // Its delivery proves that this worker was connected before Redis goes away.
+  const orphan = run("dist/src/worker.js", env);
+  await upload();
+  await until(async () => announced.length === 2, "second announcement");
+  assert.equal(JSON.parse(announced[1]).revision, "2");
+  await terminate(api);
+  for (const child of children) assert(!child.output.includes(secret));
+
+  // F3.1-T43: the compiled worker still stops when Redis goes away, whether it
+  // lost the connection while running or never had one.
+  // This script's own client is not what is under test.
+  subscriber.disconnect();
+  await redis.stop();
+  redisStopped = true;
+  const unconnected = run("dist/src/worker.js", env);
+  await until(
+    async () => unconnected.output.includes("worker started"),
+    "worker without Redis",
+  );
+  await delay(3000);
+  const stopping = [orphan, unconnected].map(async (child) => {
+    const exited = once(child, "exit");
+    child.kill("SIGTERM");
+    const stopped = await Promise.race([
+      exited,
+      delay(20_000, null, { ref: false }),
+    ]);
+    assert(stopped, "worker did not stop with Redis unavailable");
+    if (process.platform !== "win32") {
+      assert.equal(stopped[0], 0);
+      assert(child.output.includes("worker stopped"));
+    }
+  });
+  await Promise.all(stopping);
+} catch (error) {
+  for (const child of children) process.stderr.write(child.output);
+  throw error;
+} finally {
+  subscriber?.disconnect();
+  for (const child of children) child.kill();
+  await Promise.all([postgres.stop(), redisStopped || redis.stop()]);
+}

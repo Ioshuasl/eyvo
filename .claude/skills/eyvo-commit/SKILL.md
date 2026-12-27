@@ -13,6 +13,8 @@ Nunca incluir em mensagem de commit, tag, nome de branch, título ou descrição
 
 Autor e committer são sempre os do usuário. Não usar `--author` nem alterar `user.name` ou `user.email`.
 
+Branches, formato da mensagem e integração seguem `.claude/rules/git/01-fluxo.md`.
+
 Antes do commit:
 1. `git config core.hooksPath` deve retornar `.githooks`. Se não, execute `git config core.hooksPath .githooks`.
 2. Commit e push só com pedido explícito. Revise `git status` e o diff.
