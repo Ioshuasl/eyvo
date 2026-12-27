@@ -1,3 +1,5 @@
+import type { GlucoseReading } from "../models/glucose_reading.js";
+
 export interface ReadingPosition {
   readonly id: string;
   readonly measuredAt: Date;
@@ -13,6 +15,20 @@ export interface CursorScope extends ReadingInterval {
   readonly ownerId: string;
   readonly limit: number;
 }
+
+export interface GlucoseSnapshotWork {
+  indexReadings(
+    scope: CursorScope,
+    take: number,
+    after: ReadingPosition | null,
+  ): Promise<GlucoseReading[]>;
+  showRevision(ownerId: string): Promise<bigint>;
+}
+
+/** Runs the reads of one page over a single view of the committed data. */
+export type GlucoseSnapshot = <T>(
+  read: (work: GlucoseSnapshotWork) => Promise<T>,
+) => Promise<T>;
 
 export interface GlucoseCursor {
   decode(cursor: string, scope: CursorScope, now: Date): ReadingPosition | null;

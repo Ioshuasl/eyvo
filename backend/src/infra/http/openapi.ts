@@ -28,12 +28,15 @@ export function response(
   };
 }
 
-export function successResponse(data: unknown, pagination?: object) {
+export function successResponse(
+  data: unknown,
+  meta: { pagination?: object; revision?: object } = {},
+) {
   return response(
     "OK",
     object({
       data,
-      meta: object({ requestId: uuid, ...(pagination && { pagination }) }),
+      meta: object({ requestId: uuid, ...meta }),
     }),
   );
 }

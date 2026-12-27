@@ -136,7 +136,11 @@ export const authPaths = {
               current: { type: "boolean" },
             }),
           },
-          object({ nextCursor: { type: "string", nullable: true } }),
+          {
+            pagination: object({
+              nextCursor: { type: "string", nullable: true },
+            }),
+          },
         ),
         ...protectedFailures,
       },

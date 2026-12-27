@@ -1,8 +1,17 @@
 import type { Response } from "express";
-import { authenticatedSubject } from "../../../infra/http/middlewares/authenticated_request.js";
+import {
+  accessExpiry,
+  authenticatedSubject,
+  unauthenticated,
+} from "../../../infra/http/middlewares/authenticated_request.js";
 import { invalidField } from "../../../infra/http/middlewares/identity_input.js";
 import { HttpProblem } from "../../../infra/http/responses/http_problem.js";
 import { success } from "../../../infra/http/responses/success.js";
+import type {
+  StreamOutcome,
+  StreamSubscription,
+} from "../../../shared/contracts/stream.js";
+import { DependencyUnavailable } from "../../../shared/errors/dependency_unavailable.js";
 import { adaptEntries } from "../adapters/xdrip/xdrip_entry_adapter.js";
 import type { DeviceIdentity } from "../ports/glucose_credential.js";
 import type { SourceActor } from "../ports/glucose_source.js";
@@ -14,6 +23,7 @@ import type { GlucoseSourceCreateService } from "../services/glucose_source_crea
 import type { GlucoseSourceIndexService } from "../services/glucose_source_index_service.js";
 import type { GlucoseCreateService } from "../services/glucose_create_service.js";
 import type { GlucoseIndexService } from "../services/glucose_index_service.js";
+import type { GlucoseSubscribeService } from "../services/glucose_subscribe_service.js";
 
 interface GlucoseServices {
   readonly create: GlucoseCreateService;
@@ -23,6 +33,7 @@ interface GlucoseServices {
   readonly sourceIndex: GlucoseSourceIndexService;
   readonly credentialCreate: GlucoseCredentialCreateService;
   readonly credentialDelete: GlucoseCredentialDeleteService;
+  readonly subscribe: GlucoseSubscribeService;
 }
 
 /** Counts of one batch, for operational indicators. No clinical values. */
@@ -54,6 +65,18 @@ const sourceNotFound = () => new HttpProblem(404, "NOT_FOUND", "Not Found");
 const sourceLimit = () =>
   new HttpProblem(409, "SOURCE_LIMIT_REACHED", "Active source limit reached");
 
+const STREAM_RETRY_SECONDS = 30;
+const streamLimit = () =>
+  new HttpProblem(429, "STREAM_LIMIT_REACHED", "Stream limit reached", {
+    "Retry-After": String(STREAM_RETRY_SECONDS),
+  });
+
+/** Turns the response into a stream once the subscription is admitted. */
+export type OpenResponseStream = (
+  res: Response,
+  subscription: StreamSubscription,
+) => Promise<StreamOutcome>;
+
 interface IndexInput {
   readonly limit: number;
   readonly cursor?: string;
@@ -65,6 +88,7 @@ export class GlucoseController {
   constructor(
     private readonly services: GlucoseServices,
     private readonly report: ReportIngest,
+    private readonly openStream: OpenResponseStream,
   ) {}
 
   async ingest(res: Response, entries: readonly unknown[]): Promise<void> {
@@ -175,6 +199,27 @@ export class GlucoseController {
       input.cursor,
     );
     if (!result) throw invalidField("cursor", "invalid_cursor");
-    success(res, result.items, { nextCursor: result.nextCursor });
+    success(res, result.items, {
+      pagination: { nextCursor: result.nextCursor },
+      revision: result.revision,
+    });
+  }
+
+  async subscribe(res: Response): Promise<void> {
+    const outcome = await this.services.subscribe.execute(
+      { subject: authenticatedSubject(res), expiresAt: accessExpiry(res) },
+      (subscription) => this.openStream(res, subscription),
+    );
+    switch (outcome) {
+      case "opened":
+      case "abandoned":
+        return;
+      case "unauthorized":
+        throw unauthenticated();
+      case "limit_reached":
+        throw streamLimit();
+      case "unavailable":
+        throw new DependencyUnavailable();
+    }
   }
 }

@@ -1,18 +1,23 @@
 import { randomBytes } from "node:crypto";
 import type { RequestHandler, Router } from "express";
 import type { DatabaseSession } from "../../infra/database/database.js";
+import type { StreamPublisher } from "../../shared/contracts/stream.js";
 import type { Clock } from "../../shared/types/clock.js";
 import type { RecordSecurityEvent } from "../audit/audit_public.js";
+import type { AccessVerification } from "../auth/auth_public.js";
 import type { UserStatus } from "../user/user_public.js";
 import { credentialSecrets } from "./adapters/credential_secrets.js";
+import { parseChange } from "./adapters/glucose_change_parser.js";
 import { SignedGlucoseCursor } from "./adapters/signed_glucose_cursor.js";
 import { xdripAuthentication } from "./adapters/xdrip/xdrip_authentication.js";
 import { readXdripLimits } from "./adapters/xdrip/xdrip_limits.js";
 import {
   GlucoseController,
+  type OpenResponseStream,
   type ReportIngest,
 } from "./controllers/glucose_controller.js";
 import { glucoseEndpoint } from "./endpoints/glucose_endpoint.js";
+import { GlucoseChannels } from "./models/glucose_channel.js";
 import type {
   ChangeNotifier,
   DeliveryQueue,
@@ -21,6 +26,10 @@ import type {
   GlucoseIngestTransaction,
   GlucoseIngestWork,
 } from "./ports/glucose_ingest.js";
+import type {
+  GlucoseSnapshot,
+  GlucoseSnapshotWork,
+} from "./ports/glucose_page.js";
 import type {
   GlucoseSourceTransaction,
   GlucoseSourceWork,
@@ -57,7 +66,10 @@ import { GlucoseSourceEnsureRepository } from "./repositories/glucose_source_ens
 import { GlucoseSourceIndexRepository } from "./repositories/glucose_source_index_repository.js";
 import { GlucoseSourceShowRepository } from "./repositories/glucose_source_show_repository.js";
 import { GlucoseStreamAdvanceRepository } from "./repositories/glucose_stream_advance_repository.js";
+import { GlucoseStreamIndexRepository } from "./repositories/glucose_stream_index_repository.js";
 import { GlucoseStreamLockRepository } from "./repositories/glucose_stream_lock_repository.js";
+import { GlucoseStreamShowRepository } from "./repositories/glucose_stream_show_repository.js";
+import { GlucoseChangeForwardService } from "./services/glucose_change_forward_service.js";
 import { GlucoseCreateService } from "./services/glucose_create_service.js";
 import { GlucoseCredentialAuthenticateService } from "./services/glucose_credential_authenticate_service.js";
 import { GlucoseCredentialCreateService } from "./services/glucose_credential_create_service.js";
@@ -71,8 +83,9 @@ import {
 import { GlucoseReadingIngestService } from "./services/glucose_reading_ingest_service.js";
 import { GlucoseSourceCreateService } from "./services/glucose_source_create_service.js";
 import { GlucoseSourceIndexService } from "./services/glucose_source_index_service.js";
+import { GlucoseSubscribeService } from "./services/glucose_subscribe_service.js";
 
-export type { ReportIngest };
+export type { OpenResponseStream, ReportIngest };
 
 export function createGlucosePorts(db: DatabaseSession): GlucoseWork {
   const lock = new GlucoseStreamLockRepository(db);
@@ -154,14 +167,64 @@ export function createGlucoseSourcePorts(
   };
 }
 
+export function createGlucoseSnapshotPorts(
+  db: DatabaseSession,
+): GlucoseSnapshotWork {
+  const readings = new GlucoseReadingIndexRepository(db);
+  const stream = new GlucoseStreamShowRepository(db);
+  return {
+    indexReadings: (scope, take, after) => readings.execute(scope, take, after),
+    showRevision: (ownerId) => stream.execute(ownerId),
+  };
+}
+
+/** Announcement of changes to the owners listening in this process. */
+export function createGlucoseSubscription(
+  db: DatabaseSession,
+  options: {
+    readonly access: AccessVerification;
+    readonly publisher: StreamPublisher;
+    readonly clock: Clock;
+    readonly onError: (error: unknown) => void;
+  },
+) {
+  const channels = new GlucoseChannels();
+  const streams = new GlucoseStreamIndexRepository(db);
+  const findStreams = (ownerIds: readonly string[]) =>
+    streams.execute(ownerIds);
+  const forwarding = new GlucoseChangeForwardService(
+    channels,
+    findStreams,
+    options.publisher,
+    options.onError,
+  );
+  return {
+    subscribe: new GlucoseSubscribeService(
+      options.access,
+      channels,
+      findStreams,
+      options.clock,
+    ),
+    /** Returns false when the message is not a valid notification. */
+    receive(message: string): boolean {
+      const change = parseChange(message);
+      if (change) void forwarding.execute(change);
+      return change !== null;
+    },
+  };
+}
+
 export interface GlucoseModuleOptions {
   readonly transaction: GlucoseTransaction;
+  readonly snapshot: GlucoseSnapshot;
   readonly ingestTransaction: GlucoseIngestTransaction;
   readonly sourceTransaction: GlucoseSourceTransaction;
   readonly authenticate: RequestHandler;
   readonly ownerStatus: (ownerId: string) => Promise<UserStatus | null>;
   readonly env: NodeJS.ProcessEnv;
   readonly report: ReportIngest;
+  readonly subscribe: GlucoseSubscribeService;
+  readonly openStream: OpenResponseStream;
   readonly clock: Clock;
 }
 
@@ -170,7 +233,6 @@ export function createGlucoseModule(
   options: GlucoseModuleOptions,
 ): Router {
   const { clock } = options;
-  const readings = new GlucoseReadingIndexRepository(db);
   const sources = new GlucoseSourceIndexRepository(db);
   const credential = new GlucoseCredentialFindRepository(db);
   const devices = new GlucoseCredentialAuthenticateService(
@@ -184,7 +246,7 @@ export function createGlucoseModule(
     {
       create: new GlucoseCreateService(options.transaction, clock),
       index: new GlucoseIndexService(
-        (scope, take, after) => readings.execute(scope, take, after),
+        options.snapshot,
         new SignedGlucoseCursor(randomBytes(32)),
         clock,
       ),
@@ -206,8 +268,10 @@ export function createGlucoseModule(
         options.sourceTransaction,
         clock,
       ),
+      subscribe: options.subscribe,
     },
     options.report,
+    options.openStream,
   );
   return glucoseEndpoint(
     controller,

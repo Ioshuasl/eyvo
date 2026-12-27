@@ -1,6 +1,7 @@
 import { errors, jwtVerify, SignJWT } from "jose";
 import { UUID } from "../../../shared/identifiers/uuid.js";
 import type { AuthenticatedSubject } from "../../../shared/types/authenticated_subject.js";
+import type { AccessGrant } from "../auth_public.js";
 import type { AccessTokens } from "../ports/access_tokens.js";
 import type { AccessTokenKeys } from "./access_token_keys.js";
 
@@ -34,7 +35,7 @@ export class JwtAccessTokens implements AccessTokens {
     return { accessToken, expiresIn: exp - issuedAt };
   }
 
-  async verify(token: string, now: Date): Promise<AuthenticatedSubject | null> {
+  async verify(token: string, now: Date): Promise<AccessGrant | null> {
     try {
       const { payload } = await jwtVerify(
         token,
@@ -72,7 +73,10 @@ export class JwtAccessTokens implements AccessTokens {
           (!Number.isSafeInteger(nbf) || nbf < 0 || nbf >= exp))
       )
         return null;
-      return { userId: sub, sessionId: sid };
+      return {
+        subject: { userId: sub, sessionId: sid },
+        expiresAt: new Date(exp * 1000),
+      };
     } catch (error) {
       if (error instanceof errors.JOSEError) return null;
       throw error;

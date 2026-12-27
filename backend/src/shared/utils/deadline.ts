@@ -5,7 +5,7 @@ export async function within<T>(run: Promise<T>, ms: number): Promise<T> {
     return await Promise.race([
       run,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Redis timeout")), ms);
+        timer = setTimeout(() => reject(new Error("Deadline exceeded")), ms);
       }),
     ]);
   } finally {

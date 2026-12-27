@@ -5,6 +5,7 @@ export async function tcpSwitch(host: string, port: number) {
   const sockets = new Set<Socket>();
   let on = true;
   let attempts = 0;
+  let muted = new Set<Socket>();
   const server = createServer((client) => {
     attempts++;
     if (!on) {
@@ -21,7 +22,13 @@ export async function tcpSwitch(host: string, port: number) {
         target.destroy();
       });
     }
-    client.pipe(target).pipe(client);
+    // By hand and not with pipe(), so that mute() can drop the bytes.
+    client.on("data", (data) => {
+      if (!muted.has(client)) target.write(data);
+    });
+    target.on("data", (data) => {
+      if (!muted.has(client)) client.write(data);
+    });
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const address = server.address();
@@ -36,6 +43,10 @@ export async function tcpSwitch(host: string, port: number) {
     set(value: boolean) {
       on = value;
       if (!on) cut();
+    },
+    /** Loses the current connections without closing them, as a NAT does. */
+    mute() {
+      muted = new Set(sockets);
     },
     async close() {
       cut();

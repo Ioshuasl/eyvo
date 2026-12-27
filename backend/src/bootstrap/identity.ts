@@ -1,6 +1,7 @@
 import type { Express, RequestHandler } from "express";
 import type { createDatabase } from "../infra/database/database.js";
 import { createAuditModule } from "../packages/audit/audit_module.js";
+import type { AccessVerification } from "../packages/auth/auth_public.js";
 import {
   createAuthModule,
   createCredentialWriter,
@@ -24,6 +25,7 @@ export async function composeIdentity(
 ): Promise<{
   mount: (app: Express) => void;
   authenticate: RequestHandler;
+  access: AccessVerification;
 }> {
   const config = readAuthConfiguration(env);
   const auth = await createAuthModule(
@@ -67,6 +69,7 @@ export async function composeIdentity(
   const users = createUserModule(db.client, auth.authenticate);
   return {
     authenticate: auth.authenticate,
+    access: auth.access,
     mount: (app) => {
       app.use("/api/v1/auth", auth.router);
       app.use("/api/v1/users", users);

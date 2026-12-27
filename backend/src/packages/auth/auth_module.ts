@@ -3,6 +3,7 @@ import type { RequestHandler, Router } from "express";
 import type { DatabaseSession } from "../../infra/database/database.js";
 import type { Clock } from "../../shared/types/clock.js";
 import type { UserIdentity } from "../user/user_public.js";
+import type { AccessVerification } from "./auth_public.js";
 import { readAccessTokenKeys } from "./adapters/access_token_keys.js";
 import { ArgonPasswordHasher } from "./adapters/argon_password_hasher.js";
 import { AuthRateLimit, readAuthLimits } from "./adapters/auth_rate_limit.js";
@@ -37,6 +38,7 @@ import { SessionIndexRepository } from "./repositories/session_index_repository.
 import { SessionLockRepository } from "./repositories/session_lock_repository.js";
 import { SessionRevokeRepository } from "./repositories/session_revoke_repository.js";
 import { AccessAuthenticateService } from "./services/access_authenticate_service.js";
+import { AccessVerifyService } from "./services/access_verify_service.js";
 import { AuthAuthenticateService } from "./services/auth_authenticate_service.js";
 import { AuthLogoutService } from "./services/auth_logout_service.js";
 import { AuthRefreshService } from "./services/auth_refresh_service.js";
@@ -65,7 +67,11 @@ export async function createAuthModule(
   transactions: AuthTransactions,
   config: AuthConfiguration,
   clock: Clock,
-): Promise<{ router: Router; authenticate: RequestHandler }> {
+): Promise<{
+  router: Router;
+  authenticate: RequestHandler;
+  access: AccessVerification;
+}> {
   const passwords = await ArgonPasswordHasher.create();
   const tokens = new JwtAccessTokens(config.keys);
   const credentials = new CredentialFindRepository(db);
@@ -75,13 +81,13 @@ export async function createAuthModule(
   const issue = new SessionIssueService(tokens, opaqueRefreshSecrets);
   const end = new SessionEndService();
   const revoke = new SessionRevokeService(transactions.revoke, end, clock);
+  const access = new AccessVerifyService(
+    (subject) => sessions.execute(subject),
+    users,
+    clock,
+  );
   const authenticate = bearerAuthentication(
-    new AccessAuthenticateService(
-      tokens,
-      (subject) => sessions.execute(subject),
-      users,
-      clock,
-    ),
+    new AccessAuthenticateService(tokens, access, clock),
   );
   const controller = new AuthController({
     register: new AuthRegisterService(transactions.registration, passwords),
@@ -111,6 +117,7 @@ export async function createAuthModule(
   });
   return {
     authenticate,
+    access,
     router: authEndpoint(
       controller,
       authenticate,

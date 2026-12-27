@@ -47,6 +47,19 @@ const entriesBody: RequestHandler = (req, res, next) => {
   });
 };
 
+const acceptsEvents: RequestHandler = (req, _res, next) => {
+  // Express answers HEAD with the GET route, which would never end.
+  if (req.method !== "GET") {
+    throw new HttpProblem(405, "METHOD_NOT_ALLOWED", "Method Not Allowed", {
+      Allow: "GET",
+    });
+  }
+  if (!req.accepts("text/event-stream")) {
+    throw new HttpProblem(406, "NOT_ACCEPTABLE", "Not Acceptable");
+  }
+  next();
+};
+
 export function glucoseEndpoint(
   controller: GlucoseController,
   authenticate: RequestHandler,
@@ -82,6 +95,14 @@ export function glucoseEndpoint(
   router.get("/readings", authenticate, forbidBody, (req, res) => {
     return controller.index(res, validate(glucoseIndexSchema, req.query));
   });
+  router.get(
+    "/stream",
+    authenticate,
+    forbidQuery,
+    forbidBody,
+    acceptsEvents,
+    (_req, res) => controller.subscribe(res),
+  );
   router.post("/sources", authenticate, forbidQuery, forbidBody, (_req, res) =>
     controller.createSource(res),
   );
