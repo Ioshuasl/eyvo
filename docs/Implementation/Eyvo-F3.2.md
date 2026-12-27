@@ -7,12 +7,12 @@ Estados usados aqui, que não são sinônimos: **implementado**, **validado loca
 | Entrega | Commit | Publicado | CI | Em `main` | Aparelho real |
 |---|---|---|---|---|---|
 | F0 | `6b9974d` | Sim | Aprovada | Sim | Não se aplica |
-| F1 | `46f151f` | Sim | Aprovada (#3); reexecução reprovada (#6) no audit, corrigido na F2 | Não | Não se aplica |
-| F2 | `faaf4fc` | Sim | Aprovada (#5) | Não | Não se aplica |
-| F3 | `58f59f0` | Sim | Aprovada (#8) | Não | Pendente |
-| F3.1 | `28e81c8` | Sim | Reprovada (#9, T43) | Não | Pendente |
-| F3.1.1 | `49408ea`, `230fbac` | Sim | Aprovada (#10, #11) | Não | Pendente |
-| F3.2 | `f50cc7c` | Sim | Aprovada (#12) | Não | Pendente |
+| F1 | `46f151f` | Sim | Aprovada (#3); reexecução reprovada (#6) no audit, corrigido na F2 | Sim (`c799905`) | Não se aplica |
+| F2 | `faaf4fc` | Sim | Aprovada (#5) | Sim (`c799905`) | Não se aplica |
+| F3 | `58f59f0` | Sim | Aprovada (#8) | Sim (`c799905`) | Pendente |
+| F3.1 | `28e81c8` | Sim | Reprovada (#9, T43) | Sim (`c799905`) | Pendente |
+| F3.1.1 | `49408ea`, `230fbac` | Sim | Aprovada (#10, #11) | Sim (`c799905`) | Pendente |
+| F3.2 | `f50cc7c` | Sim | Aprovada (#12) | Sim (`c799905`) | Pendente |
 
 ## 1. Objetivo
 
@@ -46,7 +46,7 @@ Histórico **linear**, sem merges, sem commits exclusivos fora da branch mais re
 
 ## 5. Commits abrangidos
 
-Os dez de `9128bb8` a `230fbac`, mais `f50cc7c` (F3.2). Nenhuma mensagem contém o rastro proibido pelo projeto. `9128bb8` é um `wip` publicado; permanece porque o histórico publicado não é reescrito.
+Os dez de `9128bb8` a `230fbac`, mais `f50cc7c` (F3.2) e dois só de documentação, `256b9d3` e `4f5e397`: 13 no total. Nenhuma mensagem contém o rastro proibido pelo projeto. `9128bb8` é um `wip` publicado; permanece porque o histórico publicado não é reescrito.
 
 ## 6. Auditoria arquitetural
 
@@ -178,7 +178,7 @@ Backlog sem bloqueio: índice para a limpeza do outbox (exige migration); bloque
 
 ## 16. Decisões que exigem aprovação
 
-1. Abertura e merge do PR para `main` (commit e push da F3.2 autorizados e feitos em 27/12/2026).
+1. Abertura e merge do PR para `main`: autorizados pelo responsável e feitos em 27/12/2026 (seção 21).
 2. Proteção da `main`.
 3. Semântica de 39 e 400 (P01) e regra para leitura com data futura, ambas antes de a F4 derivar uma "leitura atual".
 4. Proxy confiável e limites por IP, antes de deploy.
@@ -196,7 +196,7 @@ Backlog sem bloqueio: índice para a limpeza do outbox (exige migration); bloque
    - **Estratégia:** merge commit, sem squash nem rebase.
    - **Gate:** job `verify`.
    - **Risco:** inclui um commit `wip` intermediário; `main` não tem ambiente implantado.
-4. CI de `main` após o merge.
+4. CI de `main` após o merge: aprovada (seção 21). O PR foi integrado com o título sem o sufixo de fases, conforme o roteiro de encerramento.
 5. Branches antigas permanecem até pedido explícito de exclusão.
 
 ## 18. Critérios de aceite
@@ -215,17 +215,45 @@ Backlog sem bloqueio: índice para a limpeza do outbox (exige migration); bloque
 | AC20–AC22 | PASS | Seções 7, 12 e 14 |
 | AC23, AC24 | PASS | C1 corrigido; nenhum P0 ou P1 aberto |
 | AC25–AC29 | PASS | Seções 13 a 17 e `STATE.md` |
-| AC30 | PASS | Publicação da branch autorizada; PR e merge ainda não |
-| AC31 | PENDING APPROVAL | — |
-| AC32 | NOT RUN | Depende de AC31 |
-| AC33 | PASS | Seção 20 |
+| AC30 | PASS | Publicação, PR, merge e documentação autorizados em 27/12/2026 |
+| AC31 | PASS | PR 1 integrado em `c799905` (seção 21) |
+| AC32 | PASS | CI da `main` aprovada em `c799905` (seção 21) |
+| AC33 | PASS | Seção 20: condição 1 atendida; 2 e 3 são insumos do plano da F4 |
 
 ## 19. Status final
 
-**APROVADA LOCALMENTE — AGUARDANDO INTEGRAÇÃO.** As correções da F3.2 estão publicadas e aprovadas na CI da branch; faltam o PR, o merge e a CI de `main`.
+**F3.2 CONCLUÍDA — MAIN HOMOLOGADA.** F1 a F3.2 estão em `main` e a CI do merge commit foi aprovada. É uma homologação técnica: não vale como homologação clínica, validação com aparelho real nem prontidão para produção.
 
 ## 20. Condições para início da F4
 
-1. PR integrado e CI de `main` aprovada.
+1. PR integrado e CI de `main` aprovada: **atendida em 27/12/2026**.
 2. Decisão sobre 39 e 400 e sobre datas futuras, se a F4 exibir uma leitura atual.
 3. A F4 deve considerar que o aviso não é durável, traz `streamId` e não o titular, e que o histórico não expõe `revision`: a recuperação precisa vir do banco.
+4. O plano da F4 (SSE) ainda precisa definir: reconciliação de eventos, isolamento e autorização das conexões, avisos duplicados ou fora de ordem e recuperação do estado após desconexão.
+
+## 21. Integração em `main`
+
+| Item | Valor |
+|---|---|
+| PR | [PR 1](https://github.com/Ioshuasl/eyvo/pull/1), `fix/backend-f3-1` para `main` |
+| Data | 27/12/2026, 14:10 (UTC−3) |
+| Estratégia | Merge commit, sem squash nem rebase |
+| `main` anterior | `6b9974d` |
+| Candidato | `4f5e397` (13 commits à frente, nenhum atrás) |
+| Merge commit | `c799905791d8f4e67f4c34a648f23782f61a26ae` |
+| Diferença entre `main` e o candidato | Nenhuma |
+
+| Gate | [CI do PR](https://github.com/Ioshuasl/eyvo/actions/runs/52142521629), `4f5e397` sobre `6b9974d` | [CI da `main`](https://github.com/Ioshuasl/eyvo/actions/runs/52142967947), `c799905` |
+|---|---|---|
+| Job `verify` | Aprovado | Aprovado |
+| Gitleaks | Sem achados | Sem achados |
+| Install congelado, prisma validate e generate | Passou | Passou |
+| Typecheck, lint, format | Passou | Passou |
+| `check.mjs` | 164 arquivos | 164 arquivos |
+| `check:deps` | 178 módulos, sem violações | 178 módulos, sem violações |
+| Unitários | 30 de 30 | 30 de 30 |
+| Integração | 89 de 89 | 89 de 89 |
+| Build e smoke | Passou | Passou |
+| Audit (limite `high`) | Passou, 3 moderadas | Passou, 3 moderadas |
+
+Nenhum teste ignorado. Branches antigas preservadas; proteção da `main` não alterada. As pendências da seção 14 e os riscos da seção 15 continuam abertos.
