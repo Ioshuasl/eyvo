@@ -13,11 +13,11 @@ pnpm build
 pnpm start
 ```
 
-No PowerShell, `Copy-Item env.example .env` também cria a configuração local. A URL de exemplo aponta para o PostgreSQL local na porta 5433. Confira que `.env` aponta para seu banco local descartável antes do comando de migration. Para parar use Ctrl+C e `docker compose down`.
+No PowerShell, `Copy-Item env.example .env` também cria a configuração local. A URL de exemplo aponta para o PostgreSQL local na porta 15433 (Redis na 16380); são portas próprias do Eyvo, para não colidir com outros projetos. Se você já usava o compose anterior (portas 5433 e 6380), recrie o `.env`; os dados antigos continuam no projeto Compose `backend`. Confira que `.env` aponta para seu banco local descartável antes do comando de migration. Para parar use Ctrl+C e `docker compose down`.
 
 O gerador grava `.env.auth.local` sem imprimir chaves nem substituir arquivos existentes. `pnpm start` carrega os dois arquivos locais; ambos ficam fora do Git. A chave ativa fica em `EYVO_AUTH_PRIVATE_KEY` (PKCS#8), com ID em `EYVO_AUTH_ACTIVE_KID`. `EYVO_AUTH_PUBLIC_KEYS` é um objeto JSON de IDs para chaves SPKI permitidas. Ambas as codificações DER usam base64url. Use RSA de pelo menos 2048 bits e configure `EYVO_AUTH_ISSUER` e `EYVO_AUTH_AUDIENCE`. A inicialização valida a configuração e a correspondência da chave ativa antes de escutar.
 
-Em desenvolvimento a escuta fica em 127.0.0.1:3000. Abra [Swagger](http://127.0.0.1:3000/docs/) ou [OpenAPI](http://127.0.0.1:3000/openapi.json). Fora de development a documentação não é exposta.
+Em desenvolvimento a escuta fica em 127.0.0.1:3310. Abra [Swagger](http://127.0.0.1:3310/docs/) ou [OpenAPI](http://127.0.0.1:3310/openapi.json). Fora de development a documentação não é exposta.
 
 - GET /api/v1/health/live retorna 200 enquanto a API atende, mesmo sem banco.
 - GET /api/v1/health/ready aguarda SELECT 1 por até dois segundos. Retorna 200 ou 503 com DEPENDENCY_UNAVAILABLE. Compare X-Request-Id com o identificador da resposta e dos logs.
@@ -52,6 +52,8 @@ Crie uma fonte com `POST /api/v1/glucose/sources` (o segredo aparece uma vez) e 
 O processamento assíncrono é um processo separado: `docker compose up -d --wait` sobe PostgreSQL e Redis, e `pnpm start:worker` roda o dispatcher e o worker. Entregas com falha permanente voltam com `node --env-file=.env dist/src/worker.js --requeue-failed`.
 
 Códigos especiais do sensor (0 a 38) são guardados à parte e não aparecem no histórico. Os limites da rota de upload usam `EYVO_XDRIP_REQUEST_LIMIT`, `EYVO_XDRIP_FAILURE_LIMIT`, `EYVO_XDRIP_PROBE_LIMIT` e `EYVO_XDRIP_UNKNOWN_LIMIT`, em memória e por instância.
+
+Ao atualizar um banco da F3, pare a API e todos os workers F3 antes de aplicar a migration `20261223000200_hardening`.
 
 Contratos, recuperação de falhas e limitações: [`docs/Implementation/Eyvo-F3.md`](../docs/Implementation/Eyvo-F3.md) e [`Eyvo-F3.1.md`](../docs/Implementation/Eyvo-F3.1.md). Carga experimental: `pnpm build` e `node tests/load/run.mjs` (requer Docker).
 

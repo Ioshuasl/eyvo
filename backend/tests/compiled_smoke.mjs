@@ -96,34 +96,42 @@ try {
   assert.equal(source.status, 201);
   const { secret } = (await source.json()).data;
 
-  const upload = await call("/glucose/xdrip/v1/entries", {
-    method: "POST",
-    headers: {
-      ...json,
-      "api-secret": createHash("sha1").update(secret).digest("hex"),
-    },
-    body: JSON.stringify([
-      { type: "sgv", date: Date.now(), sgv: 123, direction: "Flat" },
-    ]),
-  });
-  assert.equal(upload.status, 200);
-  assert.equal((await upload.json()).data.stored, 1);
-  await until(async () => announced.length === 1, "worker announcement");
-  assert.equal(JSON.parse(announced[0]).revision, "1");
-
-  for (const child of [worker, api]) {
+  const upload = async () => {
+    const response = await call("/glucose/xdrip/v1/entries", {
+      method: "POST",
+      headers: {
+        ...json,
+        "api-secret": createHash("sha1").update(secret).digest("hex"),
+      },
+      body: JSON.stringify([
+        { type: "sgv", date: Date.now(), sgv: 123, direction: "Flat" },
+      ]),
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).data.stored, 1);
+  };
+  const terminate = async (child) => {
     const exited = once(child, "exit");
     child.kill("SIGTERM");
     const [code] = await exited;
     // Windows cannot deliver SIGTERM to a child; it terminates the process.
     if (process.platform !== "win32") assert.equal(code, 0);
-  }
+  };
+  await upload();
+  await until(async () => announced.length === 1, "worker announcement");
+  assert.equal(JSON.parse(announced[0]).revision, "1");
+  await terminate(worker);
+
+  // Its delivery proves that this worker was connected before Redis goes away.
+  const orphan = run("dist/src/worker.js", env);
+  await upload();
+  await until(async () => announced.length === 2, "second announcement");
+  assert.equal(JSON.parse(announced[1]).revision, "2");
+  await terminate(api);
   for (const child of children) assert(!child.output.includes(secret));
 
   // F3.1-T43: the compiled worker still stops when Redis goes away, whether it
   // lost the connection while running or never had one.
-  const orphan = run("dist/src/worker.js", env);
-  await until(async () => orphan.output.includes("worker started"), "worker");
   // This script's own client is not what is under test.
   subscriber.disconnect();
   await redis.stop();

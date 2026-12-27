@@ -9,6 +9,7 @@ import {
 } from "./infra/health/health_controller.js";
 import { problem } from "./infra/http/responses/problem.js";
 import { openapi } from "./infra/health/openapi.js";
+import { errorSummary } from "./infra/observability/error_summary.js";
 import { HttpProblem } from "./infra/http/responses/http_problem.js";
 import { DependencyUnavailable } from "./shared/errors/dependency_unavailable.js";
 
@@ -91,11 +92,17 @@ export function createApp(
     res,
     _next,
   ) => {
+    const fault = error instanceof HttpProblem ? error : parserProblem(error);
+    if (!fault) {
+      logger.error(
+        { requestId: res.locals.requestId, ...errorSummary(error) },
+        "request failed",
+      );
+    }
     if (res.headersSent) {
       res.destroy();
       return;
     }
-    const fault = error instanceof HttpProblem ? error : parserProblem(error);
     if (fault) {
       res.set({ ...fault.headers });
       problem(res, fault.status, fault.code, fault.title, fault.errors);

@@ -44,6 +44,7 @@ let url: string;
 let admin: Redis;
 let subscriber: Redis;
 let relay: Awaited<ReturnType<typeof tcpSwitch>>;
+let databaseRelay: Awaited<ReturnType<typeof tcpSwitch>>;
 let prefix: string;
 let heard: ChangeNotification[];
 let logs: string[];
@@ -69,12 +70,14 @@ beforeAll(async () => {
   });
   await subscriber.psubscribe("*:glucose.changed");
   relay = await tcpSwitch(redis.getHost(), redis.getPort());
+  databaseRelay = await tcpSwitch(postgres.getHost(), postgres.getPort());
 });
 
 afterAll(async () => {
   admin?.disconnect();
   subscriber?.disconnect();
   await relay?.close();
+  await databaseRelay?.close();
   await db?.close();
   await Promise.all([postgres?.stop(), redis?.stop()]);
 });
@@ -85,6 +88,7 @@ beforeEach(async () => {
   logs = [];
   time = Date.parse("2026-12-23T12:00:00.000Z");
   relay.set(true);
+  databaseRelay.set(true);
   await db.client.glucoseOutboxEvent.deleteMany();
 });
 
@@ -422,6 +426,39 @@ test("F3.1.1: closing waits for the active job and records it", async () => {
   });
 });
 
+test("F3.2: a closed consumer never opens a connection again", async () => {
+  const target = `redis://127.0.0.1:${relay.port}`;
+  let handled = 0;
+  const publisher = createJobPublisher(target, "closed", prefix, () => {});
+  const consumers = Array.from({ length: 6 }, () =>
+    createJobConsumer(
+      target,
+      "closed",
+      prefix,
+      async () => void handled++,
+      () => {},
+    ),
+  );
+  await Promise.all(consumers.map((consumer) => consumer.ready()));
+  await publisher.publish(["job-1"]);
+  await until(() => handled === 1);
+  await publisher.close();
+  relay.set(false);
+  // BullMQ gives up on its blocked fetch at different moments: close around it.
+  await Promise.all(
+    consumers.map(async (consumer, index) => {
+      await new Promise((done) => setTimeout(done, 1500 * index));
+      await consumer.close();
+    }),
+  );
+  // A connection attempt already under way when closing may still arrive.
+  await new Promise((done) => setTimeout(done, 500));
+  const attempts = relay.attempts();
+  relay.set(true);
+  await new Promise((done) => setTimeout(done, 8000));
+  expect(relay.attempts()).toBe(attempts);
+}, 60_000);
+
 test("shuts down while Redis is unreachable", async () => {
   relay.set(false);
   const instance = await worker();
@@ -430,6 +467,94 @@ test("shuts down while Redis is unreachable", async () => {
   await instance.shutdown();
   expect(await statuses()).toEqual(["pending"]);
 }, 30_000);
+
+test("F3.2: a worker that loses Redis while running resumes by itself", async () => {
+  const instance = await worker();
+  await ingest(2);
+  await until(allProcessed);
+  relay.set(false);
+  await ingest(3);
+  await until(() => instance.counters.publishFailed > 0);
+  expect((await statuses()).sort()).toEqual([
+    ...Array<string>(3).fill("pending"),
+    ...Array<string>(2).fill("processed"),
+  ]);
+  relay.set(true);
+  await until(allProcessed, 40_000);
+  await until(() => new Set(heard.map((item) => item.eventId)).size === 5);
+}, 60_000);
+
+test("F3.2: a worker that loses PostgreSQL while running resumes, and can stop without it", async () => {
+  const viaRelay = new URL(url);
+  viaRelay.hostname = "127.0.0.1";
+  viaRelay.port = String(databaseRelay.port);
+  const instance = await worker({ DATABASE_URL: viaRelay.href });
+  await ingest(2);
+  await until(allProcessed);
+  databaseRelay.set(false);
+  await until(() => instance.counters.errors > 0);
+  const failure = logs.find((line) => line.includes("outbox tick failed"));
+  expect(JSON.parse(failure ?? "{}")).toMatchObject({
+    error: "DependencyUnavailable",
+  });
+  expect(logs.join("")).not.toMatch(/postgres(ql)?:|127\.0\.0\.1/);
+  await ingest(3);
+  expect((await statuses()).sort()).toEqual([
+    ...Array<string>(3).fill("pending"),
+    ...Array<string>(2).fill("processed"),
+  ]);
+  databaseRelay.set(true);
+  await until(allProcessed, 40_000);
+  await until(() => new Set(heard.map((item) => item.eventId)).size === 5);
+  databaseRelay.set(false);
+  const errors = instance.counters.errors;
+  await until(() => instance.counters.errors > errors);
+  const startedAt = Date.now();
+  await instance.shutdown();
+  expect(Date.now() - startedAt).toBeLessThan(10_000);
+}, 60_000);
+
+test("F3.2: a job that outlives the drain is abandoned and another worker recovers it", async () => {
+  if (!redis) throw new Error("Redis missing");
+  await ingest(1);
+  let started = false;
+  const stuck = createJobConsumer(
+    redis.getConnectionUrl(),
+    "glucose-outbox",
+    prefix,
+    () => {
+      started = true;
+      return new Promise<void>(() => undefined);
+    },
+    () => undefined,
+  );
+  const publisher = createJobPublisher(
+    redis.getConnectionUrl(),
+    "glucose-outbox",
+    prefix,
+    () => undefined,
+  );
+  cleanups.push(() => publisher.close());
+  time = Date.now();
+  await parts(publisher).dispatch();
+  await until(() => started);
+  const startedAt = Date.now();
+  await stuck.close();
+  const elapsed = Date.now() - startedAt;
+  expect(elapsed).toBeGreaterThanOrEqual(4900);
+  expect(elapsed).toBeLessThan(10_000);
+  expect(await statuses()).toEqual(["published"]);
+  // BullMQ looks for stalled jobs every 30 s: one check marks the job and a
+  // later one frees it. Two checks (60 s) are usual; a third happens when a
+  // check meets the throttle key of the previous one.
+  await db.client.glucoseOutboxDelivery.updateMany({
+    data: { nextAttemptAt: new Date() },
+  });
+  await worker();
+  await until(allProcessed, 135_000);
+  await until(() => heard.length === 1);
+  expect(await row()).toMatchObject({ attempts: 1 });
+}, 180_000);
 
 /** A notifier that holds each call until the test releases it. */
 function gated() {
@@ -592,6 +717,46 @@ test("purges only processed events past the retention", async () => {
   await delivery.purge(new Date(time + 1), 100);
   expect(await statuses()).toEqual(["published", "published"]);
   expect(await db.client.glucoseOutboxEvent.count()).toBe(2);
+});
+
+test("F3.2: keeps an event while another consumer still has to receive it", async () => {
+  await ingest(1);
+  const queue = recording();
+  const delivery = parts(queue);
+  await delivery.dispatch();
+  await delivery.process(queue.ids[0] ?? "");
+  const [event] = await db.client.glucoseOutboxEvent.findMany();
+  const other = await db.client.glucoseOutboxDelivery.create({
+    data: {
+      eventId: event?.id ?? "",
+      consumer: "synthetic.other",
+      nextAttemptAt: clock(),
+    },
+  });
+  await delivery.purge(new Date(time + 1), 100);
+  expect((await statuses()).sort()).toEqual(["pending", "processed"]);
+  await db.client.glucoseOutboxDelivery.update({
+    where: { id: other.id },
+    data: { status: "processed", processedAt: clock() },
+  });
+  await delivery.purge(new Date(time + 1), 100);
+  expect(await deliveries()).toEqual([]);
+});
+
+test("F3.2: a delivery concluded while being published stays concluded", async () => {
+  await ingest(2);
+  let done = "";
+  const delivery = parts({
+    publish: async (ids) => {
+      done = ids[0] ?? "";
+      await db.client.glucoseOutboxDelivery.update({
+        where: { id: done },
+        data: { status: "processed", processedAt: clock() },
+      });
+    },
+  });
+  expect(await delivery.dispatch()).toEqual({ status: "published", count: 2 });
+  expect((await statuses()).sort()).toEqual(["processed", "published"]);
 });
 
 test("the worker drains a purge backlog larger than one batch", async () => {

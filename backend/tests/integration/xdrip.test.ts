@@ -332,6 +332,48 @@ test("revocation concurrent with uploads leaves no write after it", async () => 
   await expectConsistent(phone.userId);
 });
 
+test("F3.2: a revocation that waits too long for the lock is retryable, not an internal error", async () => {
+  const phone = await device();
+  const revoke = () =>
+    api
+      .delete(`${sources}/${phone.sourceId}/credential`)
+      .set("Authorization", bearer(phone));
+  await send(phone, [sgvEntry(T0)]).expect(200);
+  let locked = () => {};
+  let release = () => {};
+  const isLocked = new Promise<void>((resolve) => (locked = resolve));
+  const holder = otherDb.client.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM glucose_streams WHERE owner_id = ${phone.userId}::uuid FOR UPDATE`;
+    locked();
+    await new Promise<void>((resolve) => (release = resolve));
+  });
+  await isLocked;
+  try {
+    const refused = await revoke();
+    expect(refused.status).toBe(503);
+    expect(refused.body.code).toBe("DEPENDENCY_UNAVAILABLE");
+  } finally {
+    release();
+    await holder;
+  }
+  await revoke().expect(204);
+  await send(phone, [sgvEntry(T0 + 1000)]).expect(401);
+});
+
+test("F3.2: a clock behind the credential creation does not block its revocation", async () => {
+  const phone = await device();
+  await db.client.$executeRaw`
+    UPDATE glucose_source_credentials
+    SET created_at = created_at + interval '5 seconds'
+    WHERE source_id = ${phone.sourceId}::uuid
+  `;
+  await api
+    .delete(`${sources}/${phone.sourceId}/credential`)
+    .set("Authorization", bearer(phone))
+    .expect(204);
+  await send(phone, [sgvEntry(T0)]).expect(401);
+});
+
 test("limits active sources per owner", async () => {
   const person = await account();
   for (let index = 0; index < 5; index++) await device(person);
@@ -444,6 +486,13 @@ test("F3-T19/T20: a failure in the outbox rolls the whole batch back", async () 
   try {
     const reply = await send(phone, batch(3)).expect(500);
     expect(JSON.stringify(reply.body)).not.toMatch(/synthetic|delivery/);
+    // The cause is identifiable by its code, without its text.
+    const failure = logs.find((line) => line.includes('"request failed"'));
+    expect(JSON.parse(failure ?? "{}")).toMatchObject({
+      requestId: reply.body.requestId,
+      sqlState: "P0001",
+    });
+    expect(logs.join("")).not.toMatch(/synthetic/);
     expect(await stored(phone.userId)).toBe(0);
     expect(
       await db.client.glucoseOutboxEvent.count({

@@ -71,7 +71,7 @@ const xdripPaths = {
     post: {
       security: [{ xdripApiSecret: [] }],
       description:
-        'Nightscout v1 compatible upload used by xDrip+. Valid "sgv" entries are stored atomically; resends are duplicates; divergent content never overwrites. Invalid, sensor error and other types are counted, not stored, and do not fail the batch. The body may be gzipped.',
+        'Nightscout v1 compatible upload used by xDrip+. Valid "sgv" entries are stored atomically; resends are duplicates; divergent content never overwrites. Special sensor codes (0 to 38) are kept apart from the readings. Invalid entries and other types are counted, not stored, and do not fail the batch. The body may be gzipped.',
       requestBody: {
         required: true,
         content: {

@@ -1,6 +1,6 @@
 # Eyvo • F3.1 — Correções de segurança e integridade da F3
 
-Data: 23/12/2026. Branch `fix/backend-f3-1`, base `58f59f0` (F3). Resultado da CI destas mudanças ainda não conferido. Contratos gerais em [`Eyvo-F3.md`](Eyvo-F3.md). Somente dados sintéticos; sem validação com aparelho real.
+Data: 23/12/2026. Branch `fix/backend-f3-1`, base `58f59f0` (F3). CI: ver seção 13. Contratos gerais em [`Eyvo-F3.md`](Eyvo-F3.md). Somente dados sintéticos; sem validação com aparelho real.
 
 Referências: ADR-007 e ADR-011 conforme a especificação da F3.1 e os documentos já consultados na F3. As decisões abaixo são locais, não ADRs ratificados. O agente `opus-advisor` não existe no projeto e não foi usado.
 
@@ -168,7 +168,7 @@ Duas revisões somente leitura (integridade e concorrência; segurança e arquit
 - Estados especiais não aparecem em nenhuma API.
 - Sem validação com aparelho real; TLS e proxy confiável continuam pendentes antes de qualquer deploy.
 - Carga a repetir em ambiente controlado.
-- Resultado da CI destas mudanças ainda não conferido.
+- CI: reprovada em `28e81c8` e aprovada em `49408ea` (seção 13).
 
 ## 13. F3.1.1 — Encerramento do worker sem Redis
 
@@ -202,6 +202,8 @@ Uma primeira tentativa, que só impedia a reconexão durante o encerramento, fal
 - Arquivos: `src/infra/queue/job_queue.ts`, `tests/compiled_smoke.mjs`, `tests/integration/outbox.test.ts`.
 
 ### 13.5 Riscos remanescentes
+
+- **Atualização de 27/12/2026:** esta correção era incompleta. Um worker que já tinha usado o Redis ainda podia não encerrar; causa e solução em [`Eyvo-F3.2.md`](Eyvo-F3.2.md), C1.
 
 - Um job retirado da fila no instante entre a pausa e o fechamento fica `active` no Redis até a verificação de jobs parados; a entrega continua no PostgreSQL e é recuperada pelo lease.
 - Um job que passe de 5 s no encerramento é abandonado, como antes.

@@ -4,7 +4,9 @@ import { connect, createServer, type Socket } from "node:net";
 export async function tcpSwitch(host: string, port: number) {
   const sockets = new Set<Socket>();
   let on = true;
+  let attempts = 0;
   const server = createServer((client) => {
+    attempts++;
     if (!on) {
       client.destroy();
       return;
@@ -29,6 +31,8 @@ export async function tcpSwitch(host: string, port: number) {
   };
   return {
     port: address.port,
+    /** Connections attempted so far, refused ones included. */
+    attempts: () => attempts,
     set(value: boolean) {
       on = value;
       if (!on) cut();

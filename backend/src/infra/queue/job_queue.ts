@@ -1,5 +1,6 @@
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
+import { ConsumerConnection } from "./consumer_connection.js";
 import { within } from "./redis_deadline.js";
 
 const COMMAND_TIMEOUT_MS = 2000;
@@ -53,7 +54,9 @@ export function createJobConsumer(
   handle: (id: string) => Promise<void>,
   onError: () => void,
 ) {
-  const connection = new Redis(redisUrl, { maxRetriesPerRequest: null });
+  const connection = new ConsumerConnection(redisUrl, {
+    maxRetriesPerRequest: null,
+  });
   connection.on("error", onError);
   // Jobs whose outcome is not yet recorded in Redis.
   const active = new Set<string>();
@@ -81,7 +84,8 @@ export function createJobConsumer(
      * The graceful worker.close() must not be used: it waits for BullMQ's fetch
      * loop, which can hang for good once Redis is lost and then leaves the lock
      * renewal timer keeping the process alive. A forced close does not wait for
-     * that loop, so the drain happens here first.
+     * that loop, so the drain happens here first. The loop may still try to
+     * reopen its connection afterwards, which retire() refuses.
      */
     async close(): Promise<void> {
       const bounded = (run: Promise<unknown>, ms: number) =>
@@ -94,7 +98,7 @@ export function createJobConsumer(
         );
       }
       await bounded(worker.close(true), COMMAND_TIMEOUT_MS);
-      connection.disconnect();
+      connection.retire();
     },
   };
 }

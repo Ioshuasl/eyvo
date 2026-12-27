@@ -2,6 +2,7 @@ import type { Logger } from "pino";
 import { readWorkerEnvironment } from "../infra/config/worker_environment.js";
 import { createDatabase } from "../infra/database/database.js";
 import { createRedisPublisher } from "../infra/events/redis_publisher.js";
+import { errorSummary } from "../infra/observability/error_summary.js";
 import {
   createJobConsumer,
   createJobPublisher,
@@ -18,6 +19,7 @@ const LEASE_MS = 30_000;
 const REPORT_MS = 30_000;
 const PURGE_MS = 60 * 60_000;
 const PURGE_BATCH = 1000;
+const PURGE_RETRY_MS = 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 
 export async function startWorker(
@@ -70,7 +72,10 @@ export async function startWorker(
       const outcome = await delivery.process(id).catch((error: unknown) => {
         // The event is published again by reconciliation.
         counters.errors++;
-        logger.error({ deliveryId: id }, "delivery processing failed");
+        logger.error(
+          { deliveryId: id, ...errorSummary(error) },
+          "delivery processing failed",
+        );
         throw error;
       });
       counters[outcome === "retry" ? "retried" : outcome]++;
@@ -93,6 +98,8 @@ export async function startWorker(
     if (result.status === "published") counters.published += result.count;
     else counters.publishFailed += result.count;
     if (now >= purgeAt) {
+      // A purge that fails must not take over every tick.
+      purgeAt = now + PURGE_RETRY_MS;
       const removed = await delivery.purge(
         new Date(now - config.EYVO_OUTBOX_RETENTION_DAYS * DAY_MS),
         PURGE_BATCH,
@@ -112,9 +119,9 @@ export async function startWorker(
     timer = setTimeout(() => {
       running = tick().then(
         (more) => schedule(more ? 0 : config.EYVO_OUTBOX_POLL_MS),
-        () => {
+        (error: unknown) => {
           counters.errors++;
-          logger.error("outbox tick failed");
+          logger.error(errorSummary(error), "outbox tick failed");
           schedule(config.EYVO_OUTBOX_POLL_MS);
         },
       );

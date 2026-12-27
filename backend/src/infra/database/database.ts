@@ -1,15 +1,27 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Prisma, PrismaClient } from "../../../generated/prisma/client.js";
 import { DependencyUnavailable } from "../../shared/errors/dependency_unavailable.js";
+import { driverFailure } from "./driver_failure.js";
 
 export type DatabaseSession = Prisma.TransactionClient;
 
+/** Connection loss, shutdown, exhaustion and cancelled (timed out) statements. */
+const UNAVAILABLE = /^(?:08...|57014|57P0[123]|53300)$/;
+/** The same, when the connection broke before PostgreSQL could answer. */
+const UNREACHABLE = new Set([
+  "ConnectionClosed",
+  "DatabaseNotReachable",
+  "SocketTimeout",
+]);
+
 function connectionFailure(error: unknown): boolean {
   if (error instanceof Prisma.PrismaClientInitializationError) return true;
+  const { kind = "", sqlState = "" } = driverFailure(error);
+  if (UNREACHABLE.has(kind) || UNAVAILABLE.test(sqlState)) return true;
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
     // The pg adapter can propagate connection loss before a SQLSTATE exists.
     const lostConnection =
-      /(?:Connection terminated unexpectedly|Connection terminated due to connection timeout|timeout exceeded when trying to connect|Query read timeout)/i;
+      /(?:Connection terminated unexpectedly|Connection terminated due to connection timeout|timeout exceeded when trying to connect|Query read timeout|Client has encountered a connection error)/i;
     return (
       (error instanceof Prisma.PrismaClientUnknownRequestError ||
         (error instanceof Error && error.constructor === Error)) &&
@@ -24,14 +36,6 @@ function connectionFailure(error: unknown): boolean {
     // Prisma 7 leaves meta empty here and states the reason in the message.
     return `${String(error.meta?.error)} ${error.message}`.includes(
       "Unable to start a transaction in the given time",
-    );
-  }
-  if (error.code === "P2010") {
-    const code = error.meta?.code;
-    return (
-      typeof code === "string" &&
-      (code.startsWith("08") ||
-        ["57P01", "57P02", "57P03", "53300"].includes(code))
     );
   }
   return false;
@@ -55,6 +59,8 @@ export function createDatabase(connectionString: string) {
     connectionTimeoutMillis: 1500,
     statement_timeout: 1500,
     query_timeout: 1800,
+    // The adapter sends and reads instants without an offset, assuming UTC.
+    options: "-c TimeZone=UTC",
   });
   const client = new PrismaClient({ adapter });
   return {

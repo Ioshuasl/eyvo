@@ -17,7 +17,12 @@ export class GlucoseOutboxPublishRepository {
   ): Promise<void> {
     await databaseOperation(() =>
       this.db.glucoseOutboxDelivery.updateMany({
-        where: { id: { in: [...ids] }, leaseToken },
+        where: {
+          id: { in: [...ids] },
+          leaseToken,
+          // An attempt may conclude the delivery before this confirmation.
+          status: { in: ["pending", "published"] },
+        },
         data: {
           status: "published",
           publishedAt: now,
