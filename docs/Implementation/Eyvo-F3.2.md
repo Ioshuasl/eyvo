@@ -12,7 +12,7 @@ Estados usados aqui, que não são sinônimos: **implementado**, **validado loca
 | F3 | `58f59f0` | Sim | Aprovada (#8) | Não | Pendente |
 | F3.1 | `28e81c8` | Sim | Reprovada (#9, T43) | Não | Pendente |
 | F3.1.1 | `49408ea`, `230fbac` | Sim | Aprovada (#10, #11) | Não | Pendente |
-| F3.2 | sem commit | Não | Não executada | Não | Pendente |
+| F3.2 | `f50cc7c` | Sim | Aprovada (#12) | Não | Pendente |
 
 ## 1. Objetivo
 
@@ -46,7 +46,7 @@ Histórico **linear**, sem merges, sem commits exclusivos fora da branch mais re
 
 ## 5. Commits abrangidos
 
-Os dez de `9128bb8` a `230fbac`, mais as alterações da F3.2 ainda sem commit. Nenhuma mensagem contém o rastro proibido pelo projeto. `9128bb8` é um `wip` publicado; permanece porque o histórico publicado não é reescrito.
+Os dez de `9128bb8` a `230fbac`, mais `f50cc7c` (F3.2). Nenhuma mensagem contém o rastro proibido pelo projeto. `9128bb8` é um `wip` publicado; permanece porque o histórico publicado não é reescrito.
 
 ## 6. Auditoria arquitetural
 
@@ -178,7 +178,7 @@ Backlog sem bloqueio: índice para a limpeza do outbox (exige migration); bloque
 
 ## 16. Decisões que exigem aprovação
 
-1. Commit e push da F3.2 e abertura do PR para `main`.
+1. Abertura e merge do PR para `main` (commit e push da F3.2 autorizados e feitos em 27/12/2026).
 2. Proteção da `main`.
 3. Semântica de 39 e 400 (P01) e regra para leitura com data futura, ambas antes de a F4 derivar uma "leitura atual".
 4. Proxy confiável e limites por IP, antes de deploy.
@@ -186,8 +186,8 @@ Backlog sem bloqueio: índice para a limpeza do outbox (exige migration); bloque
 
 ## 17. Plano de integração remota
 
-1. Commit da F3.2 em `fix/backend-f3-1` e push, após autorização.
-2. CI aprovada nesse commit.
+1. Commit e push da F3.2 em `fix/backend-f3-1`: feito, `f50cc7c`.
+2. [CI aprovada em `f50cc7c`](https://github.com/Ioshuasl/eyvo/actions/runs/52133913627), com todas as etapas.
 3. Um PR:
    - **Origem e destino:** `fix/backend-f3-1` para `main`.
    - **Título:** `feat(backend): integra identidade, glicemia e ingestão xDrip+ (F1 a F3.2)`.
@@ -215,17 +215,17 @@ Backlog sem bloqueio: índice para a limpeza do outbox (exige migration); bloque
 | AC20–AC22 | PASS | Seções 7, 12 e 14 |
 | AC23, AC24 | PASS | C1 corrigido; nenhum P0 ou P1 aberto |
 | AC25–AC29 | PASS | Seções 13 a 17 e `STATE.md` |
-| AC30 | PENDING APPROVAL | — |
+| AC30 | PASS | Publicação da branch autorizada; PR e merge ainda não |
 | AC31 | PENDING APPROVAL | — |
 | AC32 | NOT RUN | Depende de AC31 |
 | AC33 | PASS | Seção 20 |
 
 ## 19. Status final
 
-**APROVADA LOCALMENTE — AGUARDANDO INTEGRAÇÃO.** As correções da F3.2 não passaram pela CI, porque não foram publicadas.
+**APROVADA LOCALMENTE — AGUARDANDO INTEGRAÇÃO.** As correções da F3.2 estão publicadas e aprovadas na CI da branch; faltam o PR, o merge e a CI de `main`.
 
 ## 20. Condições para início da F4
 
-1. F3.2 publicada, CI aprovada, PR integrado e CI de `main` aprovada.
+1. PR integrado e CI de `main` aprovada.
 2. Decisão sobre 39 e 400 e sobre datas futuras, se a F4 exibir uma leitura atual.
 3. A F4 deve considerar que o aviso não é durável, traz `streamId` e não o titular, e que o histórico não expõe `revision`: a recuperação precisa vir do banco.
