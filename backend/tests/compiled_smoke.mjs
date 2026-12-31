@@ -174,6 +174,37 @@ try {
   assert.equal(incremental.data[0].revision, JSON.parse(announced[1]).revision);
   assert.equal(incremental.meta.revision, "2");
 
+  // F6: a resend after the first answer does not count the dose twice.
+  const insulinNote = "SYNTHETIC_INSULIN_NOTE";
+  const administration = {
+    method: "POST",
+    headers: {
+      ...json,
+      Authorization: authorization,
+      "Idempotency-Key": "smoke-insulin-0001",
+    },
+    body: JSON.stringify({
+      externalId: "00000000-0000-4000-8000-000000000001",
+      administeredAt: "2026-01-01T12:00:00.000Z",
+      insulinType: "rapid_acting",
+      dose: "1.25",
+      unit: "U",
+      method: "pen",
+      notes: insulinNote,
+    }),
+  };
+  const recorded = await call("/insulin/administrations", administration);
+  assert.equal(recorded.status, 201);
+  const original = (await recorded.json()).data;
+  const retried = await call("/insulin/administrations", administration);
+  assert.equal(retried.status, 201);
+  assert.deepEqual((await retried.json()).data, original);
+  const doses = await call("/insulin/administrations", {
+    headers: { Authorization: authorization },
+  });
+  assert.equal(doses.status, 200);
+  assert.deepEqual((await doses.json()).data, [original]);
+
   // F4-T40: SIGTERM ends the open streams and then the process.
   const streams = [events, await listen(), await listen()];
   assert.equal(streams[2].status, 200);
@@ -208,7 +239,10 @@ try {
   }, "places of the killed process");
   assert(refusals > 0, "the killed process should still hold its places");
   await terminate(heir);
-  for (const child of children) assert(!child.output.includes(secret));
+  for (const child of children) {
+    assert(!child.output.includes(secret));
+    assert(!child.output.includes(insulinNote));
+  }
 
   // F3.1-T43: the compiled worker still stops when Redis goes away, whether it
   // lost the connection while running or never had one.
