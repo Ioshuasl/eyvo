@@ -234,8 +234,81 @@ const query = (name: string, schema: object, description: string) => ({
   description,
 });
 
+const SYNC_DESCRIPTION = `Incremental synchronization of the readings of the authenticated owner, manual and xDrip, by ascending revision.
+
+**Rounds.** Without cursor, a round starts from the beginning. Its first page fixes meta.revision as the ceiling of the round; follow meta.pagination.nextCursor until it is null. Only the last page carries meta.checkpoint, also when it is empty: keep it and send it as the cursor of the next round, which returns only later changes. Readings stored during a round are left for the next one; meta.currentRevision greater than meta.revision tells that there are some.
+
+**Client storage.** Save each page and its nextCursor or checkpoint in the same local transaction, and apply readings by id, since a page may be received again. Compare revisions as BigInt; they may skip numbers.
+
+**Cursors.** Opaque, valid for 24 hours, bound to the owner and to limit, and lost when the server restarts. They are not interchangeable with those of GET /api/v1/glucose/readings. On 400 INVALID_CURSOR, start again without cursor, keeping the local readings and the queue of unsent ones.
+
+**Sending offline readings.** Use POST /api/v1/glucose/readings, one reading per call. Generate a UUID once, store it with the reading and send it both as externalId and as Idempotency-Key in every attempt. After a lost response, repeat the same request without changing identifiers or content: the original reading is returned. Divergent content is a 409 and must not be resent automatically.
+
+Readings are neither edited nor deleted, so there are no removals to apply. The stream of GET /api/v1/glucose/stream may anticipate a round but is not required.`;
+
+const syncReading = object({
+  ...reading.properties,
+  revision: {
+    ...revision,
+    description: "Revision that stored the reading. Compare it as BigInt.",
+  },
+});
+const syncMeta = {
+  pagination: object({
+    nextCursor: {
+      type: "string",
+      nullable: true,
+      description: "Next page of this round; null on the last page.",
+    },
+  }),
+  revision: { ...revision, description: "Ceiling of this round." },
+  currentRevision: {
+    ...revision,
+    description: "Revision of the stream observed while reading this page.",
+  },
+  checkpoint: {
+    type: "string",
+    nullable: true,
+    description: "Cursor of the next round; null before the last page.",
+  },
+};
+
 export const glucosePaths = {
   ...xdripPaths,
+  "/api/v1/glucose/sync": {
+    get: {
+      security: bearerSecurity,
+      description: SYNC_DESCRIPTION,
+      parameters: [
+        query(
+          "limit",
+          { type: "integer", minimum: 1, maximum: 100, default: 25 },
+          "Page size. Keep it while using cursors obtained with it.",
+        ),
+        query(
+          "cursor",
+          { type: "string", minLength: 1, maxLength: 512 },
+          "nextCursor or checkpoint of a previous answer.",
+        ),
+      ],
+      responses: {
+        200: successResponse({ type: "array", items: syncReading }, syncMeta),
+        400: problemResponse(
+          400,
+          "INVALID_CURSOR",
+          "Invalid or expired cursor: start again without it",
+        ),
+        401: unauthorized,
+        422: invalidInput,
+        429: problemResponse(
+          429,
+          "SYNC_LIMIT_REACHED",
+          "Too many simultaneous synchronizations",
+        ),
+        ...commonFailures,
+      },
+    },
+  },
   "/api/v1/glucose/stream": {
     get: {
       security: bearerSecurity,

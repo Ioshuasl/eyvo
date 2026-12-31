@@ -64,6 +64,10 @@ export function createApp(
           status,
           method: req.method,
           durationMs: Math.round(performance.now() - start),
+          // Only this fixed value is logged, never what the request carries.
+          ...(res.locals.operation === "glucose.sync" && {
+            operation: "glucose.sync",
+          }),
         },
         "http",
       );

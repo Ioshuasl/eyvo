@@ -9,6 +9,7 @@ import type { UserStatus } from "../user/user_public.js";
 import { credentialSecrets } from "./adapters/credential_secrets.js";
 import { parseChange } from "./adapters/glucose_change_parser.js";
 import { SignedGlucoseCursor } from "./adapters/signed_glucose_cursor.js";
+import { SignedSyncCursor } from "./adapters/signed_sync_cursor.js";
 import { xdripAuthentication } from "./adapters/xdrip/xdrip_authentication.js";
 import { readXdripLimits } from "./adapters/xdrip/xdrip_limits.js";
 import {
@@ -26,14 +27,12 @@ import type {
   GlucoseIngestTransaction,
   GlucoseIngestWork,
 } from "./ports/glucose_ingest.js";
-import type {
-  GlucoseSnapshot,
-  GlucoseSnapshotWork,
-} from "./ports/glucose_page.js";
+import type { GlucoseSnapshotWork } from "./ports/glucose_page.js";
 import type {
   GlucoseSourceTransaction,
   GlucoseSourceWork,
 } from "./ports/glucose_source.js";
+import type { GlucoseSyncWork } from "./ports/glucose_sync.js";
 import type { GlucoseTransaction, GlucoseWork } from "./ports/glucose_write.js";
 import { GlucoseConflictCreateRepository } from "./repositories/glucose_conflict_create_repository.js";
 import { GlucoseCredentialCreateRepository } from "./repositories/glucose_credential_create_repository.js";
@@ -60,6 +59,7 @@ import { GlucoseReadingImportRepository } from "./repositories/glucose_reading_i
 import { GlucoseReadingIndexRepository } from "./repositories/glucose_reading_index_repository.js";
 import { GlucoseReadingMatchRepository } from "./repositories/glucose_reading_match_repository.js";
 import { GlucoseReadingShowRepository } from "./repositories/glucose_reading_show_repository.js";
+import { GlucoseReadingSynchronizeRepository } from "./repositories/glucose_reading_synchronize_repository.js";
 import { GlucoseSensorStateCreateRepository } from "./repositories/glucose_sensor_state_create_repository.js";
 import { GlucoseSourceCreateRepository } from "./repositories/glucose_source_create_repository.js";
 import { GlucoseSourceEnsureRepository } from "./repositories/glucose_source_ensure_repository.js";
@@ -84,8 +84,18 @@ import { GlucoseReadingIngestService } from "./services/glucose_reading_ingest_s
 import { GlucoseSourceCreateService } from "./services/glucose_source_create_service.js";
 import { GlucoseSourceIndexService } from "./services/glucose_source_index_service.js";
 import { GlucoseSubscribeService } from "./services/glucose_subscribe_service.js";
+import { GlucoseSynchronizeService } from "./services/glucose_synchronize_service.js";
 
 export type { OpenResponseStream, ReportIngest };
+
+/** Below the 4 connections of the pool, so that synchronizing never takes all. */
+const SYNC_LIMITS = { total: 3, perOwner: 2 };
+
+type GlucoseReadWork = GlucoseSnapshotWork & GlucoseSyncWork;
+/** Serves both read ports; each service only knows its own. */
+type GlucoseReadSnapshot = <T>(
+  read: (work: GlucoseReadWork) => Promise<T>,
+) => Promise<T>;
 
 export function createGlucosePorts(db: DatabaseSession): GlucoseWork {
   const lock = new GlucoseStreamLockRepository(db);
@@ -169,10 +179,13 @@ export function createGlucoseSourcePorts(
 
 export function createGlucoseSnapshotPorts(
   db: DatabaseSession,
-): GlucoseSnapshotWork {
+): GlucoseReadWork {
   const readings = new GlucoseReadingIndexRepository(db);
+  const changes = new GlucoseReadingSynchronizeRepository(db);
   const stream = new GlucoseStreamShowRepository(db);
   return {
+    synchronizeReadings: (ownerId, range, take) =>
+      changes.execute(ownerId, range, take),
     indexReadings: (scope, take, after) => readings.execute(scope, take, after),
     showRevision: (ownerId) => stream.execute(ownerId),
   };
@@ -216,7 +229,7 @@ export function createGlucoseSubscription(
 
 export interface GlucoseModuleOptions {
   readonly transaction: GlucoseTransaction;
-  readonly snapshot: GlucoseSnapshot;
+  readonly snapshot: GlucoseReadSnapshot;
   readonly ingestTransaction: GlucoseIngestTransaction;
   readonly sourceTransaction: GlucoseSourceTransaction;
   readonly authenticate: RequestHandler;
@@ -248,6 +261,12 @@ export function createGlucoseModule(
       index: new GlucoseIndexService(
         options.snapshot,
         new SignedGlucoseCursor(randomBytes(32)),
+        clock,
+      ),
+      synchronize: new GlucoseSynchronizeService(
+        options.snapshot,
+        new SignedSyncCursor(randomBytes(32)),
+        SYNC_LIMITS,
         clock,
       ),
       ingest: new GlucoseReadingIngestService(options.ingestTransaction, clock),

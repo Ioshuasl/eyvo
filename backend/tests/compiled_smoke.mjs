@@ -149,6 +149,18 @@ try {
     "change announced by the compiled API",
   );
   assert.match(events.text, /^event: ready\n/);
+  const sync = async (cursor) => {
+    const query = cursor ? "?cursor=" + encodeURIComponent(cursor) : "";
+    const response = await call("/glucose/sync" + query, {
+      headers: { Authorization: authorization },
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const initial = await sync();
+  assert.equal(initial.meta.revision, "1");
+  assert.equal(initial.data.length, 1);
+  assert(initial.meta.checkpoint);
   await terminate(worker);
 
   // Its delivery proves that this worker was connected before Redis goes away.
@@ -156,6 +168,11 @@ try {
   await upload();
   await until(async () => announced.length === 2, "second announcement");
   assert.equal(JSON.parse(announced[1]).revision, "2");
+
+  const incremental = await sync(initial.meta.checkpoint);
+  assert.equal(incremental.data.length, 1);
+  assert.equal(incremental.data[0].revision, JSON.parse(announced[1]).revision);
+  assert.equal(incremental.meta.revision, "2");
 
   // F4-T40: SIGTERM ends the open streams and then the process.
   const streams = [events, await listen(), await listen()];

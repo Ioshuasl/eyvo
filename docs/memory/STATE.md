@@ -1,4 +1,8 @@
-# Estado compartilhado • 27/12/2026
+# Estado compartilhado • 31/12/2026
+
+- 31/12/2026 • F5 (RF-011) local na branch feat/backend-f5 sobre 4d23aa3, sem commit ou publicação. Autorizada após preflight da F4 ([CI aprovada](https://github.com/Ioshuasl/eyvo/actions/runs/52168238433), sem PR ou aceite externo registrado). Esta entrada atualiza as pendências históricas abaixo.
+- POST manual reutilizado e GET /api/v1/glucose/sync por revisão, teto e checkpoint. Sem migration ou dependência nova. Gates locais aprovados, 58 unitários, 118 integrações, smoke compilado e carga local. Parecer APROVADO COM RESSALVAS. Ver docs/Implementation/Eyvo-F5.md.
+- Próximo passo • avaliação externa das duas fases. Antes de múltiplas réplicas decidir chave ou afinidade. Edições, exclusões e tombstones seguem pendentes. CI F5 não executada. Sem início da fase seguinte.
 
 - 27/12/2026 • F4 (SSE e reconciliação) implementada em `feat/backend-f4`, base `dd520d5`. **Branch publicada em 27/12/2026, sem PR; CI a conferir; aguarda avaliação externa.** `GET /api/v1/glucose/stream` só avisa; `GET /glucose/readings` ganhou `meta.revision` no mesmo snapshot. Sem migration e sem dependência nova. A API passa a usar Redis de forma opcional (só o stream depende dele). Contrato, matriz T01–T47, carga, revisões e pendências em `docs/Implementation/Eyvo-F4.md`.
 - Pendências F4 • decidir se uma abertura nova substitui a conexão mais antiga da sessão (celular que troca de rede); limitar frequência de aberturas; ACL do Redis e TLS antes de deploy.
