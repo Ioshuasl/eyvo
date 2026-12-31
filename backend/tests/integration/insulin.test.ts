@@ -889,11 +889,12 @@ test("upgrades a populated F5 database, preserving data and without drift", asyn
   let database: ReturnType<typeof createDatabase> | undefined;
   let direct: pg.Client | undefined;
   try {
-    // Published F5 has every migration except the insulin one.
+    // Published F5 has no insulin migration, nor any later one.
+    const later = [migration, "20270101000100_nutrition"];
     cpSync("prisma/schema.prisma", join(directory, "schema.prisma"));
     cpSync("prisma/migrations", join(directory, "migrations"), {
       recursive: true,
-      filter: (path) => basename(path) !== migration,
+      filter: (path) => !later.includes(basename(path)),
     });
     prismaMigration(
       url,

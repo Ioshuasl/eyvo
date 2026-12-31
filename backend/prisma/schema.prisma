@@ -301,3 +301,76 @@ model InsulinIdempotencyKey {
   @@unique([actorId, ownerId, operation, key])
   @@map("insulin_idempotency_keys")
 }
+
+// Shared nutrition catalog: curated, without owner or private data.
+model NutritionSource {
+  id        String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String        @db.VarChar(200)
+  version   String        @db.VarChar(64)
+  reference String        @db.VarChar(500)
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  foods     Food[]
+  measures  FoodMeasure[]
+
+  @@unique([name, version])
+  @@map("nutrition_sources")
+}
+
+model Food {
+  id           String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sourceId     String          @map("source_id") @db.Uuid
+  externalCode String          @map("external_code") @db.VarChar(64)
+  name         String          @db.VarChar(200)
+  searchName   String          @map("search_name")
+  category     String?         @db.VarChar(40)
+  status       String          @default("draft") @db.VarChar(16)
+  publishedAt  DateTime?       @map("published_at") @db.Timestamptz(3)
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  source       NutritionSource @relation(fields: [sourceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  nutrients    FoodNutrient[]
+  measures     FoodMeasure[]
+
+  // The partial index of published foods (search_name, id) lives in the migration.
+  @@unique([sourceId, externalCode])
+  @@map("nutrition_foods")
+}
+
+model Nutrient {
+  id        String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code      String         @unique @db.VarChar(40)
+  name      String         @db.VarChar(120)
+  unit      String         @db.VarChar(8)
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  foods     FoodNutrient[]
+
+  @@map("nutrition_nutrients")
+}
+
+model FoodNutrient {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  foodId            String   @map("food_id") @db.Uuid
+  nutrientId        String   @map("nutrient_id") @db.Uuid
+  amountPer100Grams Decimal? @map("amount_per_100g") @db.Decimal
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  food              Food     @relation(fields: [foodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  nutrient          Nutrient @relation(fields: [nutrientId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([foodId, nutrientId])
+  @@map("nutrition_food_nutrients")
+}
+
+model FoodMeasure {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  foodId      String          @map("food_id") @db.Uuid
+  sourceId    String          @map("source_id") @db.Uuid
+  kind        String          @db.VarChar(16)
+  label       String          @db.VarChar(120)
+  weightGrams Decimal         @map("weight_grams") @db.Decimal
+  evidence    String          @db.VarChar(500)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  food        Food            @relation(fields: [foodId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  source      NutritionSource @relation(fields: [sourceId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([foodId, label])
+  @@map("nutrition_food_measures")
+}
