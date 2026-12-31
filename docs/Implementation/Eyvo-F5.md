@@ -77,7 +77,7 @@ Windows, Node 24.24.0, pnpm 11.25.0, Docker Desktop, PostgreSQL 17 e Redis 7 des
 
 A primeira execução integrada completa começou antes da correção de observabilidade e terminou com 117/118. O teste F5-07 falhou na asserção do marcador de operação. O arquivo de glicemia passou em processo novo (19/19). A execução final em série usa um processo novo para validar toda a árvore estabilizada.
 
-Não executados por escopo ou ambiente — CI remota F5, validação local Linux, cliente móvel, carga de produção e aparelho xDrip real. Sem migration F5 a aplicar. Sem commit, publicação ou integração. Alterações locais de orquestração permanecem isoladas no checkout original.
+Não executados por escopo ou ambiente — validação local Linux, cliente móvel, carga de produção e aparelho xDrip real. Sem migration F5 a aplicar. Alterações locais de orquestração permanecem isoladas no checkout original.
 
 ### Resultado final
 
@@ -86,3 +86,9 @@ Não executados por escopo ou ambiente — CI remota F5, validação local Linux
 - git diff --check e Gitleaks v8.24.2 em src, tests e prisma aprovados. Nenhum gate local aplicável permaneceu reprovado.
 
 **Parecer — APROVADO COM RESSALVAS** para a fatia local de inclusão e recuperação. O próximo passo é avaliação externa da F4 e da F5 antes de integração ou avanço de fase. A aprovação não abrange operação clínica, produção ou escalabilidade entre réplicas.
+
+## Publicação em 31/12/2026
+
+A implementação foi publicada em [936aaed](https://github.com/Ioshuasl/eyvo/commit/936aaed6f330a9d1ea27408a6e78cc6fcb74bfa0) na branch feat/backend-f5, sobre a F4 em 4d23aa3. A [CI Backend no GitHub Actions](https://github.com/Ioshuasl/eyvo/actions/runs/52896190553) concluiu com sucesso em Ubuntu. Passaram o Gitleaks, a instalação congelada, Prisma, tipagem, lint, formatação, arquitetura, dependências, testes unitários e de integração, build, smoke compilado e auditoria no limite high.
+
+A F5 permanece separada da main, sem PR ou merge. A aprovação da CI não altera as ressalvas técnicas nem inicia a fase seguinte.
