@@ -30,7 +30,12 @@ export function response(
 
 export function successResponse(
   data: unknown,
-  meta: { pagination?: object; revision?: object } = {},
+  meta: {
+    pagination?: object;
+    revision?: object;
+    currentRevision?: object;
+    checkpoint?: object;
+  } = {},
 ) {
   return response(
     "OK",

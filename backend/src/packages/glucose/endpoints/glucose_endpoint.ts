@@ -19,6 +19,7 @@ import {
   ENTRIES_BYTES,
   glucoseIngestSchema,
 } from "../schemas/glucose_ingest_schema.js";
+import { glucoseSynchronizeSchema } from "../schemas/glucose_synchronize_schema.js";
 
 // xDrip may gzip its body; the limit applies to the inflated size.
 const parseEntries = json({ limit: ENTRIES_BYTES, strict: true });
@@ -60,6 +61,12 @@ const acceptsEvents: RequestHandler = (req, _res, next) => {
   next();
 };
 
+/** Names the operation in the HTTP log, also when authentication fails. */
+const markSync: RequestHandler = (_req, res, next) => {
+  res.locals.operation = "glucose.sync";
+  next();
+};
+
 export function glucoseEndpoint(
   controller: GlucoseController,
   authenticate: RequestHandler,
@@ -95,6 +102,9 @@ export function glucoseEndpoint(
   router.get("/readings", authenticate, forbidBody, (req, res) => {
     return controller.index(res, validate(glucoseIndexSchema, req.query));
   });
+  router.get("/sync", markSync, authenticate, forbidBody, (req, res) =>
+    controller.synchronize(res, validate(glucoseSynchronizeSchema, req.query)),
+  );
   router.get(
     "/stream",
     authenticate,

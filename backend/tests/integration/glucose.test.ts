@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import SwaggerParser from "@apidevtools/swagger-parser";
 import {
   PostgreSqlContainer,
@@ -7,11 +7,13 @@ import {
 import { pino } from "pino";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { DependencyUnavailable } from "../../src/shared/errors/dependency_unavailable.js";
 import { createApp } from "../../src/app.js";
 import { composeApi } from "../../src/bootstrap/api.js";
 import { apiDocument } from "../../src/bootstrap/openapi.js";
 import { createDatabase } from "../../src/infra/database/database.js";
 import { ephemeralKeys } from "../fixtures/ephemeral_keys.mjs";
+import { sgvEntry } from "../fixtures/xdrip_entries.js";
 import { prismaMigration } from "../fixtures/migrate.js";
 
 const route = "/api/v1/glucose/readings";
@@ -519,4 +521,279 @@ test("the OpenAPI document describes the implemented routes", async () => {
   expect(
     paths.get.parameters.map((item: { name: string }) => item.name),
   ).toEqual(["limit", "cursor", "from", "to"]);
+});
+
+const syncRoute = "/api/v1/glucose/sync";
+
+function sync(person: Person, query: object = {}, target: Api = api) {
+  return target
+    .get(syncRoute)
+    .set("Authorization", `Bearer ${person.token}`)
+    .query(query);
+}
+
+async function anotherSession(person: Person): Promise<Person> {
+  const user = await db.client.user.findUniqueOrThrow({
+    where: { id: person.userId },
+  });
+  const login = await api
+    .post("/api/v1/auth/login")
+    .send({ email: user.emailNormalized, password })
+    .expect(200);
+  return { userId: person.userId, token: String(login.body.data.accessToken) };
+}
+
+test("F5-01 reauthorizes every page, including sessions expired before the JWT", async () => {
+  await api.get(syncRoute).expect(401);
+  await api.get(syncRoute).set("Authorization", "Bearer invalid").expect(401);
+  for (const state of ["expired", "revoked", "disabled"]) {
+    const person = await account();
+    const first = await sync(person).expect(200);
+    expect(first.body.data).toEqual([]);
+    expect(first.body.meta.revision).toBe("0");
+    if (state === "disabled") {
+      await db.client.user.update({
+        where: { id: person.userId },
+        data: { status: "disabled" },
+      });
+    } else {
+      await db.client.session.updateMany({
+        where: { userId: person.userId },
+        data:
+          state === "expired"
+            ? { expiresAt: new Date(time + 1000) }
+            : { revokedAt: new Date(time) },
+      });
+    }
+    time += 2000;
+    await sync(person, { cursor: first.body.meta.checkpoint }).expect(401);
+    await create(person, measurement()).expect(401);
+  }
+});
+
+test("F5-02 holds a round across pages and resumes on another device after late writes", async () => {
+  const owner = await account();
+  const device = await anotherSession(owner);
+  const empty = await sync(owner, { limit: 1 }).expect(200);
+  const originals = [];
+  for (let i = 0; i < 3; i++)
+    originals.push(
+      (await create(owner, measurement()).expect(201)).body.data.id,
+    );
+  const first = await sync(owner, {
+    limit: 1,
+    cursor: empty.body.meta.checkpoint,
+  }).expect(200);
+  expect(first.body.meta.checkpoint).toBeNull();
+  const cursor = first.body.meta.pagination.nextCursor;
+  const [second, ...writes] = await Promise.all([
+    sync(device, { limit: 1, cursor }).expect(200),
+    create(
+      device,
+      measurement({ measuredAt: "2020-01-01T00:00:00Z" }),
+      randomUUID(),
+      otherApi,
+    ).expect(201),
+    create(owner, measurement()).expect(201),
+  ]);
+  const replay = await sync(owner, { limit: 1, cursor }).expect(200);
+  expect(replay.body.data).toEqual(second.body.data);
+  const last = await sync(owner, {
+    limit: 1,
+    cursor: second.body.meta.pagination.nextCursor,
+  }).expect(200);
+  expect([first, second, last].map((page) => page.body.data[0].id)).toEqual(
+    originals,
+  );
+  expect(last.body.meta).toMatchObject({
+    revision: "3",
+    currentRevision: "5",
+    pagination: { nextCursor: null },
+    checkpoint: expect.any(String),
+  });
+  const next = await sync(device, {
+    limit: 1,
+    cursor: last.body.meta.checkpoint,
+  }).expect(200);
+  const end = await sync(device, {
+    limit: 1,
+    cursor: next.body.meta.pagination.nextCursor,
+  }).expect(200);
+  expect([next, end].map((page) => page.body.data[0].id).sort()).toEqual(
+    writes.map((w) => w.body.data.id).sort(),
+  );
+  expect([next, end].map((page) => page.body.data[0].revision)).toEqual([
+    "4",
+    "5",
+  ]);
+  expect(
+    (
+      await sync(owner, { limit: 1, cursor: end.body.meta.checkpoint }).expect(
+        200,
+      )
+    ).body.data,
+  ).toEqual([]);
+  expect((await history(owner).expect(200)).body.meta.revision).toBe(
+    end.body.meta.revision,
+  );
+});
+
+test("F5-03 isolates simultaneous owners, retries after commit and a divergent operation", async () => {
+  const a = await account(),
+    b = await account();
+  const op = measurement({ notes: "synthetic-sync-private" });
+  const key = op.externalId;
+  await Promise.all(
+    [create(a, op, key), create(a, op, key, otherApi), create(b, op, key)].map(
+      (call) => call.expect(201),
+    ),
+  );
+  const retry = await create(a, op, key).expect(201);
+  const conflict = await create(a, { ...op, value: "2" }, key).expect(409);
+  expect(conflict.text).not.toContain("synthetic-sync-private");
+  const [one, two] = await Promise.all([
+    sync(a).expect(200),
+    sync(b).expect(200),
+  ]);
+  expect(one.body.data).toEqual([{ ...retry.body.data, revision: "1" }]);
+  expect(two.body.data[0].id).not.toBe(retry.body.data.id);
+  expect(
+    await db.client.glucoseOutboxEvent.count({ where: { ownerId: a.userId } }),
+  ).toBe(1);
+  expect(await revision(a)).toBe(1n);
+  const cursor = one.body.meta.checkpoint;
+  await sync(b, { cursor }).expect(400);
+  await sync(a, { cursor, limit: 2 }).expect(400);
+  await sync(a, { cursor: cursor + "x" }).expect(400);
+  await sync(a, { cursor }, otherApi).expect(400);
+  await history(a, { cursor }).expect(422);
+  for (const query of [
+    { ownerId: b.userId },
+    { limit: 0 },
+    { limit: 101 },
+    { limit: [1, 2] },
+    { cursor: "x".repeat(2000) },
+  ])
+    await sync(a, query).expect(422);
+  await sync(a).send({ query: true }).expect(422);
+  await create(a, [op]).expect(422);
+  await create(a, { ...op, notes: "x".repeat(17000) }).expect(413);
+  for (const value of [key, a.token, cursor, "synthetic-sync-private"])
+    expect(logs.join("")).not.toContain(value);
+});
+
+test("F5-04 restores from zero after expiration, preserving revisions above MAX_SAFE_INTEGER", async () => {
+  const person = await account();
+  const base = 9007199254740992n;
+  await db.client.glucoseStream.create({
+    data: { ownerId: person.userId, revision: base },
+  });
+  const start = await sync(person).expect(200);
+  await create(person, measurement()).expect(201);
+  const page = await sync(person, {
+    cursor: start.body.meta.checkpoint,
+  }).expect(200);
+  expect(page.body.data[0].revision).toBe(String(base + 1n));
+  time += 86400000;
+  const fresh = await anotherSession(person);
+  await sync(fresh, { cursor: page.body.meta.checkpoint }).expect(400);
+  const full = await sync(fresh).expect(200);
+  expect(full.body.data).toEqual(page.body.data);
+  expect(full.headers["cache-control"]).toContain("no-store");
+  const doc = (await api.get("/openapi.json").expect(200)).body.paths[syncRoute]
+    .get;
+  const schema = doc.responses["200"].content["application/json"].schema;
+  expect(Object.keys(full.body.data[0]).sort()).toEqual(
+    [...schema.properties.data.items.required].sort(),
+  );
+});
+
+test("F5-05 syncs imported readings but refuses the device credential", async () => {
+  const owner = await account();
+  const source = await api
+    .post("/api/v1/glucose/sources")
+    .set("Authorization", "Bearer " + owner.token)
+    .expect(201);
+  const header = createHash("sha1")
+    .update(source.body.data.secret)
+    .digest("hex");
+  await api.get(syncRoute).set("api-secret", header).expect(401);
+  await api
+    .get(syncRoute)
+    .set("Authorization", "Bearer " + header)
+    .expect(401);
+  const batch = Array.from({ length: 100 }, (_, i) =>
+    sgvEntry(time - i * 300000, 100 + i),
+  );
+  await api
+    .post("/api/v1/glucose/xdrip/v1/entries")
+    .set("api-secret", header)
+    .send(batch)
+    .expect(200);
+  const result = await sync(owner, { limit: 100 }).expect(200);
+  expect(result.body.data).toHaveLength(100);
+  expect(result.body.data[0].source).toBe("xdrip");
+  expect(result.body.data[99].revision).toBe("100");
+  expect(result.body.meta.pagination.nextCursor).toBeNull();
+  expect(logs.join("")).not.toContain(header);
+});
+
+test("F5-06 sustained reads and a burst preserve every page or signal backpressure", async () => {
+  const owner = await account();
+  await create(owner, measurement()).expect(201);
+  const durations: number[] = [];
+  let limited = 0;
+  async function pull() {
+    const start = performance.now();
+    const page = await sync(owner);
+    if (page.status === 429) {
+      expect(page.body.code).toBe("SYNC_LIMIT_REACHED");
+      expect(page.headers["retry-after"]).toBe("1");
+      limited++;
+      return;
+    }
+    expect(page.status).toBe(200);
+    expect(
+      page.body.data.map((row: { revision: string }) => row.revision),
+    ).toEqual(["1"]);
+    durations.push(performance.now() - start);
+  }
+  for (let round = 0; round < 20; round++) await Promise.all([pull(), pull()]);
+  expect(limited).toBe(0);
+  await Promise.all(Array.from({ length: 12 }, pull));
+  await sync(owner).expect(200);
+  durations.sort((a, b) => a - b);
+  console.info("F5 load", {
+    ok: durations.length,
+    limited,
+    p95ms: Math.ceil(durations[Math.ceil(durations.length * 0.95) - 1] ?? 0),
+  });
+});
+
+test("F5-07 a failed snapshot is sanitized and does not consume the checkpoint", async () => {
+  const person = await account();
+  let unavailable = false;
+  const target = await client({
+    ...db,
+    snapshot: async (read) => {
+      if (unavailable)
+        throw new DependencyUnavailable({
+          cause: new Error("synthetic-failure-private"),
+        });
+      return db.snapshot(read);
+    },
+  });
+  const first = await sync(person, {}, target).expect(200);
+  const cursor = first.body.meta.checkpoint;
+  await create(person, measurement()).expect(201);
+  unavailable = true;
+  const failed = await sync(person, { cursor }, target).expect(503);
+  expect(failed.body.code).toBe("DEPENDENCY_UNAVAILABLE");
+  expect(failed.text).not.toContain("synthetic-failure-private");
+  unavailable = false;
+  const retry = await sync(person, { cursor }, target).expect(200);
+  expect(retry.body.data).toHaveLength(1);
+  expect(logs.join("")).toContain('"operation":"glucose.sync"');
+  expect(logs.join("")).not.toContain(cursor);
+  expect(logs.join("")).not.toContain("synthetic-failure-private");
 });

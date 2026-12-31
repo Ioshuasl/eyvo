@@ -24,8 +24,10 @@ import type { GlucoseSourceIndexService } from "../services/glucose_source_index
 import type { GlucoseCreateService } from "../services/glucose_create_service.js";
 import type { GlucoseIndexService } from "../services/glucose_index_service.js";
 import type { GlucoseSubscribeService } from "../services/glucose_subscribe_service.js";
+import type { GlucoseSynchronizeService } from "../services/glucose_synchronize_service.js";
 
 interface GlucoseServices {
+  readonly synchronize: GlucoseSynchronizeService;
   readonly create: GlucoseCreateService;
   readonly index: GlucoseIndexService;
   readonly ingest: GlucoseReadingIngestService;
@@ -71,6 +73,12 @@ const streamLimit = () =>
     "Retry-After": String(STREAM_RETRY_SECONDS),
   });
 
+const SYNC_RETRY_SECONDS = 1;
+const syncLimit = () =>
+  new HttpProblem(429, "SYNC_LIMIT_REACHED", "Synchronization limit reached", {
+    "Retry-After": String(SYNC_RETRY_SECONDS),
+  });
+
 /** Turns the response into a stream once the subscription is admitted. */
 export type OpenResponseStream = (
   res: Response,
@@ -82,6 +90,11 @@ interface IndexInput {
   readonly cursor?: string;
   readonly from?: Date;
   readonly to?: Date;
+}
+
+interface SynchronizeInput {
+  readonly limit: number;
+  readonly cursor?: string;
 }
 
 export class GlucoseController {
@@ -203,6 +216,24 @@ export class GlucoseController {
       pagination: { nextCursor: result.nextCursor },
       revision: result.revision,
     });
+  }
+
+  async synchronize(res: Response, input: SynchronizeInput): Promise<void> {
+    const result = await this.services.synchronize.execute(
+      { ownerId: authenticatedSubject(res).userId, limit: input.limit },
+      input.cursor,
+    );
+    if (result.status === "invalid_cursor") {
+      throw new HttpProblem(400, "INVALID_CURSOR", "Invalid cursor");
+    }
+    if (result.status === "limit_reached") throw syncLimit();
+    const meta = {
+      pagination: { nextCursor: result.nextCursor },
+      revision: result.revision,
+      currentRevision: result.currentRevision,
+      checkpoint: result.checkpoint,
+    };
+    success(res, result.items, meta);
   }
 
   async subscribe(res: Response): Promise<void> {

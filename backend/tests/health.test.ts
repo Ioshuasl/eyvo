@@ -89,6 +89,7 @@ test("valid local OpenAPI and UI", async () => {
     "/api/v1/glucose/sources",
     "/api/v1/glucose/sources/{id}/credential",
     "/api/v1/glucose/stream",
+    "/api/v1/glucose/sync",
     "/api/v1/glucose/xdrip/v1/entries",
     path + "live",
     path + "ready",
