@@ -1,5 +1,7 @@
 # Estado compartilhado • 31/12/2026
 
+- 31/12/2026 • F4 feat/backend-f4 4d23aa3 integrada pelo PR #3 em 1c66c4e ([CI main aprovada](https://github.com/Ioshuasl/eyvo/actions/runs/52975248177)). F5 feat/backend-f5 936aaed e 3fd5612 integrada pelo PR #4 em 5dbf5bb ([CI main](https://github.com/Ioshuasl/eyvo/actions/runs/52975849302)). CI dos PRs aprovada em 52974758989 e 52975279525. PO aceitou instância única. Aguardar autorização da F6.
+
 - 31/12/2026 • F5 (RF-011) publicada na branch feat/backend-f5 sobre 4d23aa3. [CI Backend aprovada em 936aaed](https://github.com/Ioshuasl/eyvo/actions/runs/52896190553) no Ubuntu, incluindo integração, build e smoke. Sem PR ou merge. Autorizada após preflight da F4 ([CI aprovada](https://github.com/Ioshuasl/eyvo/actions/runs/52168238433), sem PR ou aceite externo registrado). Esta entrada atualiza as pendências históricas abaixo.
 - POST manual reutilizado e GET /api/v1/glucose/sync por revisão, teto e checkpoint. Sem migration ou dependência nova. Gates locais aprovados, 58 unitários, 118 integrações, smoke compilado e carga local. Parecer APROVADO COM RESSALVAS. Ver docs/Implementation/Eyvo-F5.md.
 - Próximo passo • avaliação externa das duas fases. Antes de múltiplas réplicas decidir chave ou afinidade. Edições, exclusões e tombstones seguem pendentes. Sem início da fase seguinte.
