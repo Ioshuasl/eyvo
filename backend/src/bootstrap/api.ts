@@ -5,6 +5,7 @@ import type { ReportIngest } from "../packages/glucose/glucose_module.js";
 import { unavailableEventStream, type EventStream } from "./event_stream.js";
 import { composeGlucose } from "./glucose.js";
 import { composeIdentity } from "./identity.js";
+import { composeInsulin } from "./insulin.js";
 
 export async function composeApi(
   db: ReturnType<typeof createDatabase>,
@@ -15,8 +16,10 @@ export async function composeApi(
 ): Promise<(app: Express) => void> {
   const identity = await composeIdentity(db, env, clock);
   const glucose = composeGlucose(db, identity, env, clock, report, events);
+  const insulin = composeInsulin(db, identity, clock);
   return (app) => {
     identity.mount(app);
     app.use("/api/v1/glucose", glucose);
+    app.use("/api/v1/insulin", insulin);
   };
 }

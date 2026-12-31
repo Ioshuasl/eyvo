@@ -31,6 +31,11 @@ model User {
   glucoseKeys            GlucoseIdempotencyKey[]  @relation("glucose_key_owner")
   glucoseKeysActed       GlucoseIdempotencyKey[]  @relation("glucose_key_actor")
 
+  insulinAdministrations      InsulinAdministration[] @relation("insulin_administration_owner")
+  insulinAdministrationsActed InsulinAdministration[] @relation("insulin_administration_actor")
+  insulinKeys                 InsulinIdempotencyKey[] @relation("insulin_key_owner")
+  insulinKeysActed            InsulinIdempotencyKey[] @relation("insulin_key_actor")
+
   @@map("users")
 }
 
@@ -253,4 +258,46 @@ model GlucoseSensorState {
 
   @@unique([sourceId, externalId, code])
   @@map("glucose_sensor_states")
+}
+
+// Insulin effectively administered. Suggestions and intentions are not stored here.
+model InsulinAdministration {
+  id             String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId        String                  @map("owner_id") @db.Uuid
+  actorId        String                  @map("actor_id") @db.Uuid
+  externalId     String                  @map("external_id") @db.Uuid
+  administeredAt DateTime                @map("administered_at") @db.Timestamptz(3)
+  insulinType    String                  @map("insulin_type") @db.VarChar(32)
+  dose           Decimal                 @db.Decimal(12, 4)
+  unit           String                  @db.VarChar(8)
+  method         String                  @db.VarChar(16)
+  route          String?                 @db.VarChar(16)
+  notes          String?                 @db.VarChar(500)
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  owner          User                    @relation("insulin_administration_owner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor          User                    @relation("insulin_administration_actor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  keys           InsulinIdempotencyKey[]
+
+  @@unique([ownerId, externalId])
+  @@unique([ownerId, id])
+  @@index([ownerId, administeredAt(sort: Desc), id(sort: Desc)])
+  @@map("insulin_administrations")
+}
+
+model InsulinIdempotencyKey {
+  id               String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorId          String                @map("actor_id") @db.Uuid
+  ownerId          String                @map("owner_id") @db.Uuid
+  operation        String                @db.VarChar(40)
+  key              String                @db.VarChar(128)
+  bodyHash         Bytes                 @map("body_hash")
+  administrationId String                @map("administration_id") @db.Uuid
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt        DateTime              @map("expires_at") @db.Timestamptz(3)
+  actor            User                  @relation("insulin_key_actor", fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  owner            User                  @relation("insulin_key_owner", fields: [ownerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  administration   InsulinAdministration @relation(fields: [ownerId, administrationId], references: [ownerId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([actorId, ownerId, operation, key])
+  @@map("insulin_idempotency_keys")
 }

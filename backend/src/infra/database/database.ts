@@ -13,9 +13,34 @@ const UNREACHABLE = new Set([
   "DatabaseNotReachable",
   "SocketTimeout",
 ]);
+/**
+ * Socket failures the pg adapter does not translate: the AggregateError of a
+ * host with several addresses has only a code, and EPIPE is not in its list.
+ * Prisma keeps that code, either in the original error or in its own.
+ */
+const SOCKET_FAILURES = new Set([
+  "ECONNABORTED",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EPIPE",
+  "ETIMEDOUT",
+]);
+
+function socketFailure(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    SOCKET_FAILURES.has(error.code)
+  );
+}
 
 function connectionFailure(error: unknown): boolean {
   if (error instanceof Prisma.PrismaClientInitializationError) return true;
+  if (socketFailure(error)) return true;
   const { kind = "", sqlState = "" } = driverFailure(error);
   if (UNREACHABLE.has(kind) || UNAVAILABLE.test(sqlState)) return true;
   if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
