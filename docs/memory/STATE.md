@@ -1,7 +1,7 @@
 # Estado compartilhado • 31/12/2026
 
 - 31/12/2026 • F6 (RF-004, primeira fatia) autorizada pelo PO, em `feat/backend-f6`, base `295a00e`. Entrega funcional publicada em 7297a47. `POST` e `GET /api/v1/insulin/administrations`; migration aditiva `20261231000100_insulin`. 66 unitários, 135 integrações em série, build, smoke e auditoria independente concluídos. Ver `docs/Implementation/Eyvo-F6.md`.
-- F6 aprovada com ressalvas. Aguardar autorização para PR. Correções rastreáveis, sincronização e múltiplas réplicas seguem pendentes.
+- F6 aprovada com ressalvas. Integrada à main por feat/backend-f6 (7297a47 e 1a43b48) no [PR #6](https://github.com/Ioshuasl/eyvo/pull/6), merge 8b83516. [CI da main aprovada](https://github.com/Ioshuasl/eyvo/actions/runs/52988670959). Correções rastreáveis, sincronização e múltiplas réplicas seguem pendentes.
 - **BLOQUEANTE antes de qualquer funcionalidade clínica:** correção e anulação rastreáveis devem invalidar o registro errado nos cálculos de insulina ativa, previsão glicêmica e recomendações terapêuticas. Não implementado.
 - T33 ampliado aprovado localmente. A mesma API retomou após reinício do PostgreSQL sem duplicação. [CI da entrega aprovada](https://github.com/Ioshuasl/eyvo/actions/runs/52985970519). O lote xDrip de 1.500 itens passou na CI.
 - Estimativas do PO durante a F6, não medições: ChatGPT cerca de 10 pp, Claude Code cerca de 16 pp.
