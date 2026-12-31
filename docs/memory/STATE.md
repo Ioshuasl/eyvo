@@ -1,5 +1,7 @@
 # Estado compartilhado • 31/12/2026
 
+- **Ambiente de desenvolvimento padrão • usar sempre o Docker Compose `eyvo`** (`docker compose up -d --wait` em `backend/`; PostgreSQL 15433, Redis 16380). Não criar contêineres avulsos para desenvolver. Banco único para todas as branches e worktrees: conferir as migrations aplicadas antes de trocar de branch e não usar `down -v` sem pedido. Mailpit (e-mail) e Versity S3 (mídias, se confirmado) entram no mesmo Compose quando a entrega precisar. Testes automatizados seguem no Testcontainers. Em 31/12/2026 os dois serviços subiram saudáveis, com banco ainda sem migrations. Ver DECISIONS.md.
+
 - 31/12/2026 • F6 (RF-004, primeira fatia) autorizada pelo PO, em `feat/backend-f6`, base `295a00e`. Entrega funcional publicada em 7297a47. `POST` e `GET /api/v1/insulin/administrations`; migration aditiva `20261231000100_insulin`. 66 unitários, 135 integrações em série, build, smoke e auditoria independente concluídos. Ver `docs/Implementation/Eyvo-F6.md`.
 - F6 aprovada com ressalvas. Integrada à main por feat/backend-f6 (7297a47 e 1a43b48) no [PR #6](https://github.com/Ioshuasl/eyvo/pull/6), merge 8b83516. [CI da main aprovada](https://github.com/Ioshuasl/eyvo/actions/runs/52988670959). Correções rastreáveis, sincronização e múltiplas réplicas seguem pendentes.
 - **BLOQUEANTE antes de qualquer funcionalidade clínica:** correção e anulação rastreáveis devem invalidar o registro errado nos cálculos de insulina ativa, previsão glicêmica e recomendações terapêuticas. Não implementado.
