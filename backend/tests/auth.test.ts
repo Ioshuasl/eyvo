@@ -39,8 +39,8 @@ test("T09 access verification requires the configured key and claims", async () 
   );
   expect(signed.expiresIn).toBe(10);
   expect(await verifier.verify(signed.accessToken, now)).toEqual({
-    userId,
-    sessionId,
+    subject: { userId, sessionId },
+    expiresAt: new Date(now.getTime() + 10_000),
   });
   expect(
     await verifier.verify(signed.accessToken, new Date(now.getTime() + 10_000)),

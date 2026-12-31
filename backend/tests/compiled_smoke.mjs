@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -63,6 +64,7 @@ try {
     DATABASE_URL,
     REDIS_URL: redis.getConnectionUrl(),
     EYVO_OUTBOX_POLL_MS: "100",
+    EYVO_STREAM_LEASE_MS: "5000",
   };
   const announced = [];
   subscriber = new Redis(redis.getConnectionUrl());
@@ -96,6 +98,28 @@ try {
   assert.equal(source.status, 201);
   const { secret } = (await source.json()).data;
 
+  /** Opens an event stream and keeps what it receives. */
+  const listen = (path = endpoint) =>
+    new Promise((resolve, reject) => {
+      const headers = { Authorization: authorization };
+      const options = { headers, agent: false };
+      const req = request(`${path}/glucose/stream`, options, (res) => {
+        const stream = { status: res.statusCode, text: "", clean: false };
+        res.on("data", (chunk) => (stream.text += chunk));
+        res.on("end", () => (stream.clean = true));
+        res.on("error", () => undefined);
+        stream.closed = new Promise((done) => res.on("close", done));
+        resolve(stream);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  let events;
+  await until(async () => {
+    events = await listen();
+    return events.status === 200;
+  }, "event stream");
+
   const upload = async () => {
     const response = await call("/glucose/xdrip/v1/entries", {
       method: "POST",
@@ -120,6 +144,11 @@ try {
   await upload();
   await until(async () => announced.length === 1, "worker announcement");
   assert.equal(JSON.parse(announced[0]).revision, "1");
+  await until(
+    async () => events.text.includes("id: 1\n"),
+    "change announced by the compiled API",
+  );
+  assert.match(events.text, /^event: ready\n/);
   await terminate(worker);
 
   // Its delivery proves that this worker was connected before Redis goes away.
@@ -127,7 +156,41 @@ try {
   await upload();
   await until(async () => announced.length === 2, "second announcement");
   assert.equal(JSON.parse(announced[1]).revision, "2");
+
+  // F4-T40: SIGTERM ends the open streams and then the process.
+  const streams = [events, await listen(), await listen()];
+  assert.equal(streams[2].status, 200);
+  assert.equal((await listen()).status, 429);
+  const stoppedAt = Date.now();
   await terminate(api);
+  assert(Date.now() - stoppedAt < 5000, "API took too long to stop");
+  await Promise.all(streams.map(({ closed }) => closed));
+  if (process.platform !== "win32") {
+    assert(streams.every(({ clean }) => clean));
+    assert(api.output.includes("streams stopped"));
+  }
+
+  // F4-T45: the places of a process killed abruptly come back with its leases.
+  const killed = run("dist/src/server.js", env);
+  await until(async () => (await call("/health/ready")).ok, "second api");
+  let held = 0;
+  await until(async () => {
+    if ((await listen()).status === 200) held++;
+    return held === 3;
+  }, "three streams");
+  const died = once(killed, "exit");
+  killed.kill("SIGKILL");
+  await died;
+  const heir = run("dist/src/server.js", env);
+  await until(async () => (await call("/health/ready")).ok, "third api");
+  let refusals = 0;
+  await until(async () => {
+    const { status } = await listen();
+    if (status === 429) refusals++;
+    return status === 200;
+  }, "places of the killed process");
+  assert(refusals > 0, "the killed process should still hold its places");
+  await terminate(heir);
   for (const child of children) assert(!child.output.includes(secret));
 
   // F3.1-T43: the compiled worker still stops when Redis goes away, whether it

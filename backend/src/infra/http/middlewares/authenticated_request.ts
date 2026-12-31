@@ -13,3 +13,10 @@ export function authenticatedSubject(res: Response): AuthenticatedSubject {
   if (!subject) throw unauthenticated(false);
   return subject;
 }
+
+/** Instant after which the access token of this request is no longer valid. */
+export function accessExpiry(res: Response): Date {
+  const expiresAt: Date | undefined = res.locals.accessExpiresAt;
+  if (!expiresAt) throw unauthenticated(false);
+  return expiresAt;
+}

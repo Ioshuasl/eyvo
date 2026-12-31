@@ -10,9 +10,10 @@ export function bearerAuthentication(
     if (!authorization) throw unauthenticated(false);
     const token = /^Bearer ([A-Za-z0-9_.-]+)$/i.exec(authorization)?.[1];
     if (!token || token.length > 8192) throw unauthenticated();
-    const subject = await service.execute(token);
-    if (!subject) throw unauthenticated();
-    res.locals.subject = subject;
+    const grant = await service.execute(token);
+    if (!grant) throw unauthenticated();
+    res.locals.subject = grant.subject;
+    res.locals.accessExpiresAt = grant.expiresAt;
     next();
   };
 }

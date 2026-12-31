@@ -57,6 +57,16 @@ Ao atualizar um banco da F3, pare a API e todos os workers F3 antes de aplicar a
 
 Contratos, recuperação de falhas e limitações: [`docs/Implementation/Eyvo-F3.md`](../docs/Implementation/Eyvo-F3.md) e [`Eyvo-F3.1.md`](../docs/Implementation/Eyvo-F3.1.md). Carga experimental: `pnpm build` e `node tests/load/run.mjs` (requer Docker).
 
+## Avisos em tempo real (SSE, F4)
+
+`GET /api/v1/glucose/stream` avisa que a glicemia do titular mudou, sem enviar valores. Depois de `ready` e de cada `glucose.changed`, o cliente lê `GET /api/v1/glucose/readings` e compara `meta.revision` como BigInt. O access token vai só no cabeçalho `Authorization`, portanto use `fetch` com leitura do corpo em partes, e não `EventSource`:
+
+```sh
+curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:3310/api/v1/glucose/stream
+```
+
+A rota exige Redis. Sem `REDIS_URL`, ou com o Redis fora, ela responde 503 e o restante da API continua. Os limites `EYVO_STREAM_*` estão em `env.example`. `proxy/nginx.conf` é a referência local de proxy sem buffering. O algoritmo de reconciliação e os limites conhecidos estão em `docs/Implementation/Eyvo-F4.md`; `tests/fixtures/glucose_mirror.ts` o implementa. Medição local: `pnpm build` e `node tests/load/streams.mjs`.
+
 ## Verificação
 
 ```sh

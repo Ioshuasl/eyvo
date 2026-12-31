@@ -34,8 +34,8 @@ function connectionFailure(error: unknown): boolean {
     return true;
   if (error.code === "P2028") {
     // Prisma 7 leaves meta empty here and states the reason in the message.
-    return `${String(error.meta?.error)} ${error.message}`.includes(
-      "Unable to start a transaction in the given time",
+    return /Unable to start a transaction in the given time|expired transaction/.test(
+      `${String(error.meta?.error)} ${error.message}`,
     );
   }
   return false;
@@ -63,16 +63,21 @@ export function createDatabase(connectionString: string) {
     options: "-c TimeZone=UTC",
   });
   const client = new PrismaClient({ adapter });
-  return {
-    client,
-    transaction: <T>(run: (transaction: DatabaseSession) => Promise<T>) =>
+  const transaction =
+    (isolationLevel: "ReadCommitted" | "RepeatableRead") =>
+    <T>(run: (transaction: DatabaseSession) => Promise<T>) =>
       databaseOperation(() =>
         client.$transaction(run, {
-          isolationLevel: "ReadCommitted",
+          isolationLevel,
           maxWait: 1500,
           timeout: 5000,
         }),
-      ),
+      );
+  return {
+    client,
+    transaction: transaction("ReadCommitted"),
+    /** For reads only: every query of `run` sees the same committed state. */
+    snapshot: transaction("RepeatableRead"),
     async probe() {
       await client.$queryRaw`SELECT 1`;
     },

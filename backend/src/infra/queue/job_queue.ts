@@ -1,7 +1,7 @@
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { ConsumerConnection } from "./consumer_connection.js";
-import { within } from "./redis_deadline.js";
+import { within } from "../../shared/utils/deadline.js";
 
 const COMMAND_TIMEOUT_MS = 2000;
 const DRAIN_TIMEOUT_MS = 5000;

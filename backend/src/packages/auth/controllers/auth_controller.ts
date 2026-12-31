@@ -68,7 +68,9 @@ export class AuthController {
       input.cursor,
     );
     if (!result) throw invalidField("cursor", "invalid_cursor");
-    success(res, result.items, { nextCursor: result.nextCursor });
+    success(res, result.items, {
+      pagination: { nextCursor: result.nextCursor },
+    });
   }
 
   async logout(res: Response): Promise<void> {
