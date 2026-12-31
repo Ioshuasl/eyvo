@@ -94,6 +94,8 @@ test("valid local OpenAPI and UI", async () => {
     path + "live",
     path + "ready",
     "/api/v1/insulin/administrations",
+    "/api/v1/nutrition/foods",
+    "/api/v1/nutrition/foods/{foodId}",
     "/api/v1/users/me",
   ]);
   await api.get("/docs/").expect(200);

@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { PostgreSqlContainer } from "@testcontainers/postgresql";
 import { RedisContainer } from "@testcontainers/redis";
 import { Redis } from "ioredis";
+import pg from "pg";
 import { ephemeralKeys } from "./fixtures/ephemeral_keys.mjs";
 
 /** Runs the compiled API and worker as separate processes on real services. */
@@ -204,6 +205,45 @@ try {
   });
   assert.equal(doses.status, 200);
   assert.deepEqual((await doses.json()).data, [original]);
+
+  // F7: the compiled API reads a synthetic catalog, only for a signed-in user.
+  assert.equal((await call("/nutrition/foods")).status, 401);
+  const read = async (path) => {
+    const response = await call("/nutrition/foods" + path, {
+      headers: { Authorization: authorization },
+    });
+    assert.equal(response.status, 200);
+    return (await response.json()).data;
+  };
+  assert.deepEqual(await read(""), []);
+  const foodId = "00000000-0000-4000-8000-000000000007";
+  const catalog = new pg.Client({ connectionString: DATABASE_URL });
+  await catalog.connect();
+  try {
+    await catalog.query(`
+      WITH source AS (
+        INSERT INTO nutrition_sources (name, version, reference)
+        VALUES ('Synthetic source', '1', 'Synthetic reference') RETURNING id
+      ), food AS (
+        INSERT INTO nutrition_foods
+          (id, source_id, external_code, name, search_name, status, published_at)
+        SELECT '${foodId}', id, 'SMOKE', 'Synthetic food', 'synthetic food',
+               'published', now() FROM source RETURNING id
+      ), nutrient AS (
+        INSERT INTO nutrition_nutrients (code, name, unit)
+        VALUES ('smoke_test', 'Synthetic nutrient', 'g') RETURNING id
+      )
+      INSERT INTO nutrition_food_nutrients (food_id, nutrient_id, amount_per_100g)
+      SELECT food.id, nutrient.id, 12.3456 FROM food, nutrient`);
+  } finally {
+    await catalog.end();
+  }
+  assert.deepEqual(
+    (await read("?q=synthetic")).map(({ id }) => id),
+    [foodId],
+  );
+  const portion = await read(`/${foodId}?weightGrams=33.333`);
+  assert.equal(portion.proportional.nutrients[0].amount, "4.1152");
 
   // F4-T40: SIGTERM ends the open streams and then the process.
   const streams = [events, await listen(), await listen()];
